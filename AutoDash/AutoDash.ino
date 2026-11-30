@@ -15,6 +15,7 @@
 #include <esp_err.h>
 #include <lvgl.h>
 #include "esp_lv_adapter_arduino.h"
+#include <esp_lcd_panel_rgb.h>
 
 // LVGL runs in its own task (started by Waveshare's adapter); our code must
 // hold its lock whenever it touches the screen from loop().
@@ -32,6 +33,14 @@ using namespace esp_panel::board;
 DashData     data;
 DashState    state;
 DashControls ctl;
+static LCD*  g_lcd = nullptr;
+
+// The ESP32-S3 streams the picture from PSRAM. If PSRAM is busy for a moment
+// (Wi-Fi, flash writes) the image can slip and stay shifted. Asking the RGB
+// driver to restart at the next frame start puts it back in place.
+void displayResync() {
+  if (g_lcd && g_lcd->getRefreshPanelHandle()) esp_lcd_rgb_panel_restart(g_lcd->getRefreshPanelHandle());
+}
 
 // Called before Wi-Fi / firmware flashing: put every output in a safe state.
 void outputsOff() {
@@ -58,6 +67,7 @@ static void startDisplay() {
     Serial.println("LCD device is not available");
     while (true) delay(1000);
   }
+  g_lcd = lcd;
   auto *lcd_bus = lcd->getBus();
   if (lcd_bus->getBasicAttributes().type == ESP_PANEL_BUS_TYPE_RGB) {
     lcd->configFrameBufferNumber(frame_buffer_count);
@@ -96,6 +106,7 @@ void setup() {
   startDisplay();
 
   dash_onUpdateStart = outputsOff;
+  dash_onDisplayResync = displayResync;
   dash_ui_setup(&ctl);
   io_setup();
 
@@ -111,6 +122,11 @@ void loop() {
     dash_climate(data, state, ctl);
     io_write(ctl);
     dash_ui_update(data, state, ctl);
+  }
+  static unsigned long lastResync = 0;
+  if (millis() - lastResync >= 2000) {    // keep the picture locked in place
+    lastResync = millis();
+    displayResync();
   }
   dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
   delay(5);

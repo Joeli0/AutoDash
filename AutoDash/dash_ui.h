@@ -79,6 +79,7 @@ static volatile OtaReq ui_otaReq = OTA_NONE;
 static bool ui_running = false;          // copy of state.running for event callbacks
 bool dash_simulation = false;            // set by dash_io_sim.h: demo data, engine check off
 void (*dash_onUpdateStart)() = nullptr;  // set by the sketch: switch every output OFF
+void (*dash_onDisplayResync)() = nullptr; // set by the sketch: re-sync the RGB panel image
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -458,6 +459,7 @@ static void onInstall(lv_event_t* e) {
 }
 static void onSaveWifi(lv_event_t* e) {
   ota_saveWifi(lv_textarea_get_text(ui.ssid), lv_textarea_get_text(ui.pass));
+  if (dash_onDisplayResync) dash_onDisplayResync();   // flash write can shift the image
   kbHide();
   lv_label_set_text(ui.wifiNote, "Saved.");
 }
@@ -481,6 +483,9 @@ static String ui_nets[MAX_NETS];
 static int ui_netRssi[MAX_NETS];
 static int ui_netCount = 0;
 static lv_obj_t* ui_netPopup = nullptr;
+static lv_obj_t* ui_updOverlay = nullptr;
+static lv_obj_t* ui_updBar = nullptr;
+static lv_obj_t* ui_updPct = nullptr;
 
 static void closeNetPopup() {
   if (ui_netPopup) { UI_DEL_ASYNC(ui_netPopup); ui_netPopup = nullptr; }
@@ -766,10 +771,40 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
 }
 
 // ===================== PUBLIC: SERVICE (call every loop, outside the lock) =====================
+// Full-screen "Updating" overlay (caller holds the lock)
+static void showUpdateOverlay() {
+  if (ui_updOverlay) return;
+  kbHide();
+  ui_updOverlay = col(lv_layer_top(), S(18));
+  lv_obj_set_size(ui_updOverlay, ui.W, ui.H);
+  lv_obj_set_style_bg_color(ui_updOverlay, C(C_BG), 0);
+  lv_obj_set_style_bg_opa(ui_updOverlay, LV_OPA_COVER, 0);
+  lv_obj_add_flag(ui_updOverlay, LV_OBJ_FLAG_CLICKABLE);       // block touches
+  lv_obj_set_flex_align(ui_updOverlay, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  label(ui_updOverlay, "Updating firmware", F_XL, C_AMBER);
+  label(ui_updOverlay, "Do not turn off the power", F_L, C_TEXT);
+  ui_updBar = lv_bar_create(ui_updOverlay);
+  lv_obj_set_size(ui_updBar, ui.W * 2 / 3, S(18));
+  lv_bar_set_range(ui_updBar, 0, 100);
+  lv_obj_set_style_bg_color(ui_updBar, C(C_TRACK), LV_PART_MAIN);
+  lv_obj_set_style_bg_opa(ui_updBar, LV_OPA_COVER, LV_PART_MAIN);
+  lv_obj_set_style_bg_color(ui_updBar, C(C_BLUE), LV_PART_INDICATOR);
+  lv_obj_set_style_bg_opa(ui_updBar, LV_OPA_COVER, LV_PART_INDICATOR);
+  ui_updPct = label(ui_updOverlay, "Starting...", F_M, C_MUTED);
+  label(ui_updOverlay, "The screen may flicker while writing. It restarts by itself when done.", F_S, C_MUTED);
+}
+static void hideUpdateOverlay() {
+  if (ui_updOverlay) { lv_obj_del(ui_updOverlay); ui_updOverlay = nullptr; ui_updBar = nullptr; ui_updPct = nullptr; }
+}
+
 static void uiStatus(const char* msg, uint32_t color) { DASH_LOCK(); setStatus(msg, color); DASH_UNLOCK(); }
 static void uiProgress(int pct) {
   char buf[32]; snprintf(buf, sizeof(buf), "Downloading... %d%%", pct);
-  DASH_LOCK(); lv_bar_set_value(ui.bar, pct, LV_ANIM_OFF); setStatus(buf, C_MUTED); DASH_UNLOCK();
+  DASH_LOCK();
+  lv_bar_set_value(ui.bar, pct, LV_ANIM_OFF); setStatus(buf, C_MUTED);
+  if (ui_updBar) { lv_bar_set_value(ui_updBar, pct, LV_ANIM_OFF); lv_label_set_text(ui_updPct, buf); }
+  DASH_UNLOCK();
+  if (dash_onDisplayResync) dash_onDisplayResync();   // pull the image back in place between flash writes
 }
 
 void dash_ui_service(const DashState& s) {
@@ -783,6 +818,7 @@ void dash_ui_service(const DashState& s) {
   if (req == NET_SCAN) {                              // takes 2-4 seconds
     ui_netCount = ota_scan(ui_nets, ui_netRssi, MAX_NETS);
     ota_wifiOff();
+    if (dash_onDisplayResync) dash_onDisplayResync();
     DASH_LOCK();
     if (ui_netCount < 0) lv_label_set_text(ui.wifiNote, ota_lastError.c_str());
     else { lv_label_set_text(ui.wifiNote, "Pick your network from the list."); showNetPopup(); }
@@ -807,14 +843,22 @@ void dash_ui_service(const DashState& s) {
       DASH_LOCK(); UI_CLEAR(ui.installBtn, LV_OBJ_FLAG_HIDDEN); DASH_UNLOCK();
     }
     ota_wifiOff();
+    if (dash_onDisplayResync) dash_onDisplayResync();
     return;
   }
 
+  DASH_LOCK(); showUpdateOverlay(); DASH_UNLOCK();
+  delay(300);                                          // let the overlay draw before flash writes start
   if (ota_install(uiProgress)) {
-    uiStatus("Installed. Restarting...", C_GREEN);
+    DASH_LOCK();
+    if (ui_updPct) lv_label_set_text(ui_updPct, "Installed. Restarting...");
+    DASH_UNLOCK();
+    if (dash_onDisplayResync) dash_onDisplayResync();
     delay(1500);
     ESP.restart();
   }
+  DASH_LOCK(); hideUpdateOverlay(); DASH_UNLOCK();
   uiStatus(ota_lastError.c_str(), C_RED);
   ota_wifiOff();
+  if (dash_onDisplayResync) dash_onDisplayResync();
 }
