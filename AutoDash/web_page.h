@@ -14,7 +14,19 @@ header{position:sticky;top:0;z-index:5;background:var(--bg);border-bottom:1px so
 header h1{font-size:20px;margin:0 auto 0 0}
 .pill{font-size:13px;padding:4px 10px;border-radius:99px;background:var(--btn);color:var(--muted)}
 .pill.ok{color:var(--green)}.pill.warn{color:var(--amber)}.pill.bad{color:var(--red)}
-main{max-width:980px;margin:0 auto;padding:16px;display:grid;gap:16px}
+.layout{display:grid;grid-template-columns:200px 1fr;max-width:1100px;margin:0 auto}
+nav{position:sticky;top:61px;align-self:start;padding:16px 8px 16px 16px;display:flex;flex-direction:column;gap:4px}
+nav button{text-align:left;background:none;border:0;border-radius:10px;color:var(--muted);font-weight:600;padding:0 14px;min-height:44px}
+nav button:hover{background:var(--btn);color:var(--text)}
+nav button.on{background:var(--btn);color:var(--amber);box-shadow:inset 3px 0 0 var(--amber)}
+main{padding:16px;display:grid;gap:16px;align-content:start;min-width:0}
+.pane{display:none;gap:16px}.pane.on{display:grid}
+@media (max-width:720px){
+  .layout{grid-template-columns:1fr}
+  nav{top:61px;z-index:4;background:var(--bg);flex-direction:row;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line)}
+  nav button{flex:0 0 auto;white-space:nowrap}
+  nav button.on{box-shadow:inset 0 -3px 0 var(--amber)}
+}
 section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
 section h2{font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
 section p.hint{color:var(--muted);font-size:14px;margin:0 0 12px}
@@ -46,13 +58,18 @@ button:disabled{opacity:.5;cursor:default}
   <span class="pill" id="ver">-</span>
   <span class="pill" id="eng">-</span>
 </header>
+<div class="layout">
+<nav id="nav" aria-label="Setup sections"></nav>
 <main id="main">
-  <section>
-    <h2>Live readings</h2>
-    <div class="live" id="live"><div><b>-</b><span>Loading</span></div></div>
-  </section>
+  <div class="pane" id="pane-live">
+    <section>
+      <h2>Live readings</h2>
+      <div class="live" id="live"><div><b>-</b><span>Loading</span></div></div>
+    </section>
+  </div>
   <p id="loading">Loading settings...</p>
 </main>
+</div>
 <div class="bar">
   <span id="msg"></span>
   <button id="reload" type="button">Undo changes</button>
@@ -116,9 +133,25 @@ function section(title, hint, ...body) {
   return el("section", {}, el("h2", { text: title }), hint ? el("p", { class: "hint", text: hint }) : null, ...body);
 }
 
+const PANES = [["live","Live"],["switches","Switch panel"],["indicators","Indicators"],
+               ["gauges","Gauge limits"],["climate","Climate"],["settings","Settings"]];
+let currentPane = PANES.some(p => "#" + p[0] === location.hash) ? location.hash.slice(1) : "live";
+function showPane(id) {
+  currentPane = id;
+  document.querySelectorAll(".pane").forEach(p => p.classList.toggle("on", p.id === "pane-" + id));
+  document.querySelectorAll("#nav button").forEach(b => {
+    const on = b.dataset.pane === id; b.classList.toggle("on", on);
+    if (on) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  if (location.hash !== "#" + id) history.replaceState(null, "", "#" + id);
+}
+$("#nav").append(...PANES.map(([id, name]) =>
+  el("button", { type: "button", "data-pane": id, text: name, onclick: () => { showPane(id); window.scrollTo(0, 0); } })));
+showPane(currentPane);
+
 function render() {
   const main = $("#main");
-  main.querySelectorAll("section.cfg").forEach(s => s.remove());
+  main.querySelectorAll(".pane.cfg").forEach(s => s.remove());
   $("#loading")?.remove();
 
   const sw = el("div");
@@ -137,10 +170,13 @@ function render() {
     el("select", { "aria-label": "Indicator " + (i + 1) + " color", onchange: e => { s.color = e.target.value; markDirty(); } },
       ...COLORS.map(c => el("option", { value: c, selected: c === s.color, text: c }))))));
 
-  const sections = [
-    section("Switch panel", "Names of the 8 relay switches. 'Hold only' = on while your finger is on it (horn).", sw),
-    section("Indicator lights", "Names and colors of the 6 indicator lights on the engine page. Shown exactly as typed, e.g. \"<< Left\" or \"Right >>\".", ind),
-    section("Warning limits", "When gauges turn yellow (warning) or red and flash (alarm).",
+  const panes = [
+    ["switches", [
+      section("Switch panel", "Names of the 8 relay switches. 'Hold only' = on while your finger is on it (horn).", sw)]],
+    ["indicators", [
+      section("Indicator lights", "Names and colors of the 6 indicator lights on the engine page. Shown exactly as typed, e.g. \"<< Left\" or \"Right >>\".", ind)]],
+    ["gauges", [
+      section("Warning limits", "When gauges turn yellow (warning) or red and flash (alarm).",
       el("div", { class: "grid" },
         num("Oil alarm below", "limits.oilAlarm", 1, "psi"), num("Oil warning below", "limits.oilWarn", 1, "psi"),
         num("Coolant cold below", "limits.tempCold", 1, "°F"), num("Coolant warning at", "limits.tempWarn", 1, "°F"),
@@ -148,32 +184,35 @@ function render() {
         num("Battery critical below", "limits.voltCrit", 0.1, "V"), num("Battery low below", "limits.voltLow", 0.1, "V"),
         num("Battery high above", "limits.voltHigh", 0.1, "V"), num("'Not charging' below", "limits.notCharging", 0.1, "V"),
         num("Fuel warning at", "limits.fuelWarn", 1, "%"), num("Fuel critical at", "limits.fuelCrit", 1, "%"))),
-    section("Gauge ranges", "Start and end of each gauge's arc.",
+      section("Gauge ranges", "Start and end of each gauge's arc.",
       el("div", { class: "grid" },
         num("Oil min", "gauges.oil.min", 1, "psi"), num("Oil max", "gauges.oil.max", 1, "psi"),
         num("Coolant min", "gauges.coolant.min", 1, "°F"), num("Coolant max", "gauges.coolant.max", 1, "°F"),
         num("Battery min", "gauges.volts.min", 0.1, "V"), num("Battery max", "gauges.volts.max", 0.1, "V"))),
-    section("Engine running detection", "The engine counts as running above this voltage (charging) or oil pressure. Lower 'running' to about 13.0 V for an old generator.",
+      section("Engine running detection", "The engine counts as running above this voltage (charging) or oil pressure. Lower 'running' to about 13.0 V for an old generator.",
       el("div", { class: "grid" },
         num("Running above", "engine.runningVolts", 0.1, "V"), num("Stopped below", "engine.stoppedVolts", 0.1, "V"),
-        num("Or oil pressure above", "engine.runningPsi", 1, "psi"))),
-    section("Climate", null,
+        num("Or oil pressure above", "engine.runningPsi", 1, "psi")))]],
+    ["climate", [
+      section("Climate", null,
       el("div", { class: "grid" },
         num("Default set temperature", "climate.setpoint", 1, "°F"), num("Minimum blower speed", "climate.fanMin", 1, "%"),
-        num("Auto: hold blower low until coolant reaches", "climate.warmup", 1, "°F"))),
-    section("System", "Update source: the GitHub repo the dash downloads firmware from. Only use repos you trust.",
+        num("Auto: hold blower low until coolant reaches", "climate.warmup", 1, "°F")))]],
+    ["settings", [
+      section("System", "Update source: the GitHub repo the dash downloads firmware from. Only use repos you trust.",
       el("div", { class: "grid" },
         txt("Update source (owner/repo)", "system.repo", 63), txt("Network name (name.local)", "system.name", 23))),
-    section("Login", "Change the password for this page (6 or more characters).",
+      section("Login", "Change the password for this page (6 or more characters).",
       el("div", { class: "grid" }, el("label", {}, "New password", el("input", { id: "pw", type: "password", minlength: 6, autocomplete: "new-password" }))),
       el("div", { class: "actions" }, el("button", { type: "button", onclick: changePassword, text: "Change password" }))),
-    section("Backup", "Download all settings as a file, or load a file you saved earlier.",
+      section("Backup", "Download all settings as a file, or load a file you saved earlier.",
       el("div", { class: "actions" },
         el("button", { type: "button", onclick: () => location.href = "/api/backup", text: "Download backup" }),
         el("label", { class: "check" }, el("input", { id: "restoreFile", type: "file", accept: ".json,application/json", onchange: restore })),
-        el("button", { type: "button", onclick: resetDefaults, text: "Reset to defaults" }))),
+        el("button", { type: "button", onclick: resetDefaults, text: "Reset to defaults" })))]],
   ];
-  sections.forEach(s => { s.classList.add("cfg"); main.append(s); });
+  panes.forEach(([id, secs]) => main.append(el("div", { class: "pane cfg", id: "pane-" + id }, ...secs)));
+  showPane(currentPane);
 }
 
 async function loadConfig() {
