@@ -13,7 +13,7 @@
 */
 #pragma once
 #include <lvgl.h>
-#include "dash_config.h"
+#include "dash_cfg.h"
 #include "dash_model.h"
 #include "ota.h"
 
@@ -69,17 +69,21 @@ static struct {
   lv_obj_t* seg[10]; lv_obj_t* modeBtn[4];
   // switches
   lv_obj_t* tile[8]; lv_obj_t* tileDot[8]; lv_obj_t* tileState[8]; int8_t tileLast[8];
+  lv_obj_t* tileName[8]; lv_obj_t* tileKind[8];
   // settings
-  lv_obj_t* status; lv_obj_t* bar; lv_obj_t* installBtn; lv_obj_t* ssid; lv_obj_t* pass;
+  lv_obj_t* status; lv_obj_t* bar; lv_obj_t* updBtn; bool updInstall; lv_obj_t* ssid; lv_obj_t* pass;
+  lv_obj_t* repoLbl; lv_obj_t* webBtn; lv_obj_t* webInfo; bool webOn;
   lv_obj_t* wifiNote; lv_obj_t* kb;
 } ui;
 
-enum OtaReq { OTA_NONE, OTA_CHECK, OTA_INSTALL, NET_SCAN };
+enum OtaReq { OTA_NONE, OTA_CHECK, OTA_INSTALL, NET_SCAN, WEB_START, WEB_STOP };
 static volatile OtaReq ui_otaReq = OTA_NONE;
 static bool ui_running = false;          // copy of state.running for event callbacks
 bool dash_simulation = false;            // set by dash_io_sim.h: demo data, engine check off
 void (*dash_onUpdateStart)() = nullptr;  // set by the sketch: switch every output OFF
 void (*dash_onDisplayResync)() = nullptr; // set by the sketch: re-sync the RGB panel image
+bool (*dash_webStart)(String& info) = nullptr; // set by the sketch (dash_web.h)
+void (*dash_webStop)() = nullptr;
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -270,9 +274,9 @@ static void buildEngine(lv_obj_t* p) {
   lv_obj_set_width(gr, ui.W);
   lv_obj_set_flex_grow(gr, 1);
   lv_obj_set_flex_align(gr, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-  ui.g[0] = makeGauge(gr, gsize, "OIL",     "PSI",   OIL_MIN, OIL_MAX, 0);
-  ui.g[1] = makeGauge(gr, gsize, "COOLANT", "DEG F", COOLANT_MIN, COOLANT_MAX, 0);
-  ui.g[2] = makeGauge(gr, gsize, "BATTERY", "VOLTS", VOLTS_MIN, VOLTS_MAX, 1);
+  ui.g[0] = makeGauge(gr, gsize, "OIL",     "PSI",   cfg.oilMin, cfg.oilMax, 0);
+  ui.g[1] = makeGauge(gr, gsize, "COOLANT", "DEG F", cfg.coolMin, cfg.coolMax, 0);
+  ui.g[2] = makeGauge(gr, gsize, "BATTERY", "VOLTS", cfg.voltMin, cfg.voltMax, 1);
   ui.g[3] = makeGauge(gr, gsize, "FUEL",    "%",     FUEL_MIN, FUEL_MAX, 0);
 
   lv_obj_t* ir = row(p, S(8));
@@ -285,11 +289,7 @@ static void buildEngine(lv_obj_t* p) {
     lv_obj_set_style_radius(ui.ind[i], S(10), 0);
     lv_obj_set_style_bg_opa(ui.ind[i], LV_OPA_COVER, 0);
     lv_obj_set_style_bg_color(ui.ind[i], C(C_CARD), 0);
-    const char* t = INDICATOR_LABELS[i];
-    char buf[32];
-    if (i == 0) { snprintf(buf, sizeof(buf), LV_SYMBOL_LEFT " %s", t); t = buf; }
-    if (i == 1) { snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_RIGHT, t); t = buf; }
-    ui.indLbl[i] = label(ui.ind[i], t, F_S, C_DIM);
+    ui.indLbl[i] = label(ui.ind[i], "", F_S, C_DIM);
     lv_obj_center(ui.indLbl[i]);
     ui.indLast[i] = -1;     // force first draw
   }
@@ -311,7 +311,7 @@ static void onSet(lv_event_t* e) {
 static void onFan(lv_event_t* e) {
   int d = (int)(intptr_t)lv_event_get_user_data(e);
   int base = ui.ctl->mode == MODE_MANUAL ? ui.ctl->fanManual : ui.ctl->fanOut;
-  ui.ctl->fanManual = constrain(base + d, FAN_MIN_PCT, 100);
+  ui.ctl->fanManual = constrain(base + d, cfg.fanMinPct, 100);
   ui.ctl->mode = MODE_MANUAL;
 }
 static void onMode(lv_event_t* e) { ui.ctl->mode = (uint8_t)(intptr_t)lv_event_get_user_data(e); }
@@ -395,7 +395,7 @@ static void buildClimate(lv_obj_t* p) {
 static void onTile(lv_event_t* e) {
   int i = (int)(intptr_t)lv_event_get_user_data(e);
   lv_event_code_t code = lv_event_get_code(e);
-  if (SWITCH_MOMENTARY[i]) {
+  if (cfg.sw[i].momentary) {
     if (code == LV_EVENT_PRESSED) ui.ctl->sw[i] = true;
     else if (code == LV_EVENT_RELEASED || code == LV_EVENT_PRESS_LOST) ui.ctl->sw[i] = false;
   } else if (code == LV_EVENT_CLICKED) {
@@ -431,11 +431,10 @@ static void buildSwitches(lv_obj_t* p) {
     lv_obj_set_size(ui.tileDot[i], S(14), S(14));
     lv_obj_set_style_radius(ui.tileDot[i], LV_RADIUS_CIRCLE, 0);
     lv_obj_set_style_bg_opa(ui.tileDot[i], LV_OPA_COVER, 0);
-    char kind[24];
-    snprintf(kind, sizeof(kind), SWITCH_MOMENTARY[i] ? "Hold - Relay %d" : "Relay %d", i + 1);
-    label(top, kind, F_S, C_MUTED);
+    ui.tileKind[i] = label(top, "", F_S, C_MUTED);
 
-    lv_obj_t* name = label(t, SWITCH_LABELS[i], F_M, C_TEXT);
+    lv_obj_t* name = label(t, "", F_M, C_TEXT);
+    ui.tileName[i] = name;
     lv_obj_set_width(name, lv_pct(100));
     lv_label_set_long_mode(name, LV_LABEL_LONG_WRAP);
 
@@ -449,6 +448,14 @@ static void setStatus(const char* msg, uint32_t color) {   // caller holds the l
   lv_label_set_text(ui.status, msg);
   lv_obj_set_style_text_color(ui.status, C(color), 0);
 }
+static void onWebBtn(lv_event_t* e) {
+  if (!ui.webOn && ui_running && !dash_simulation) { lv_label_set_text(ui.webInfo, "Stop the engine first."); return; }
+  lv_label_set_text(ui.webInfo, ui.webOn ? "Stopping web setup..." : "Starting web setup...");
+  ui_otaReq = ui.webOn ? WEB_STOP : WEB_START;
+}
+static void onCheck(lv_event_t* e);
+static void onInstall(lv_event_t* e);
+static void onUpdBtn(lv_event_t* e) { if (ui.updInstall) onInstall(e); else onCheck(e); }
 static void onCheck(lv_event_t* e) {
   if (ui_running && !dash_simulation) { setStatus("Stop the engine first", C_AMBER); return; }
   setStatus("Starting...", C_MUTED); ui_otaReq = OTA_CHECK;
@@ -578,16 +585,17 @@ static void buildSettings(lv_obj_t* p) {
   lv_obj_t* f = card(p);
   lv_obj_set_flex_grow(f, 1);
   lv_obj_set_height(f, lv_pct(100));
-  captionRow(f, "FIRMWARE");
+  captionRow(f, "SYSTEM");
   char ver[32];
   snprintf(ver, sizeof(ver), "Version %s", FW_VERSION);
   label(f, ver, F_L, C_TEXT);
-  label(f, "Updates from " OTA_REPO, F_S, C_MUTED);
-  lv_obj_t* chk = button(f, "Check for updates", F_M, lv_pct(100), S(60), onCheck, NULL);
-  (void)chk;
-  ui.installBtn = button(f, "Install update", F_M, lv_pct(100), S(60), onInstall, NULL);
-  styleBtn(ui.installBtn, C_AMBER, 0x111111, false);
-  lv_obj_add_flag(ui.installBtn, LV_OBJ_FLAG_HIDDEN);
+  ui.repoLbl = label(f, "", F_S, C_MUTED);
+  lv_obj_t* br = row(f, S(10));
+  lv_obj_set_size(br, lv_pct(100), S(56));
+  ui.updBtn = button(br, "Check updates", F_M, 10, S(56), onUpdBtn, NULL);
+  lv_obj_set_flex_grow(ui.updBtn, 1);
+  ui.webBtn = button(br, "Web setup", F_M, 10, S(56), onWebBtn, NULL);
+  lv_obj_set_flex_grow(ui.webBtn, 1);
   ui.bar = lv_bar_create(f);
   lv_obj_set_size(ui.bar, lv_pct(100), S(12));
   lv_bar_set_range(ui.bar, 0, 100);
@@ -598,6 +606,9 @@ static void buildSettings(lv_obj_t* p) {
   ui.status = label(f, "Engine must be off to update", F_S, C_MUTED);
   lv_obj_set_width(ui.status, lv_pct(100));
   lv_label_set_long_mode(ui.status, LV_LABEL_LONG_WRAP);
+  ui.webInfo = label(f, "Web setup is off.", F_S, C_MUTED);
+  lv_obj_set_width(ui.webInfo, lv_pct(100));
+  lv_label_set_long_mode(ui.webInfo, LV_LABEL_LONG_WRAP);
 
   // --- wi-fi
   lv_obj_t* w = card(p);
@@ -637,6 +648,47 @@ static void buildSettings(lv_obj_t* p) {
   lv_obj_add_flag(ui.kb, LV_OBJ_FLAG_HIDDEN);
 }
 
+// ===================== APPLY SETTINGS =====================
+// Pushes the current cfg (labels, colors, ranges, update source) onto the screen.
+void dash_ui_applyConfig() {
+  DASH_LOCK();
+  float mn[3] = { cfg.oilMin, cfg.coolMin, cfg.voltMin }, mx[3] = { cfg.oilMax, cfg.coolMax, cfg.voltMax };
+  for (int i = 0; i < 4; i++) {
+    if (i < 3) { ui.g[i].mn = mn[i]; ui.g[i].mx = mx[i]; }
+    ui.g[i].last = (Lvl)255; ui.g[i].text[0] = 0;      // force a redraw
+  }
+  for (int i = 0; i < 6; i++) {
+    char buf[40];
+    if (i == 0)      snprintf(buf, sizeof(buf), LV_SYMBOL_LEFT " %s", cfg.ind[i].label);
+    else if (i == 1) snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_RIGHT, cfg.ind[i].label);
+    else             snprintf(buf, sizeof(buf), "%s", cfg.ind[i].label);
+    lv_label_set_text(ui.indLbl[i], buf);
+    ui.indLast[i] = -1;
+  }
+  for (int i = 0; i < 8; i++) {
+    char kind[24];
+    snprintf(kind, sizeof(kind), cfg.sw[i].momentary ? "Hold - Relay %d" : "Relay %d", i + 1);
+    lv_label_set_text(ui.tileKind[i], kind);
+    lv_label_set_text(ui.tileName[i], cfg.sw[i].label);
+    ui.tileLast[i] = -1;
+  }
+  ota_repo = cfg.repo;
+  char rb[96];
+  snprintf(rb, sizeof(rb), "Updates from %s", cfg.repo);
+  lv_label_set_text(ui.repoLbl, rb);
+  DASH_UNLOCK();
+}
+
+void dash_ui_webStopped(const char* why) {
+  DASH_LOCK();
+  ui.webOn = false;
+  lv_label_set_text(ui.webInfo, why);
+  lv_obj_set_style_text_color(ui.webInfo, C(C_MUTED), 0);
+  lv_label_set_text(lv_obj_get_child(ui.webBtn, 0), "Web setup");
+  styleBtn(ui.webBtn, C_BTN, C_TEXT, true);
+  DASH_UNLOCK();
+}
+
 // ===================== PUBLIC: SETUP =====================
 void dash_ui_setup(DashControls* ctl) {
   DASH_LOCK();
@@ -668,6 +720,7 @@ void dash_ui_setup(DashControls* ctl) {
 
   showPage(PG_ENGINE);
   DASH_UNLOCK();
+  dash_ui_applyConfig();
 }
 
 // ===================== PUBLIC: UPDATE (call ~10x/sec) =====================
@@ -718,8 +771,9 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   for (int i = 0; i < 6; i++) {
     if ((int8_t)d.ind[i] == ui.indLast[i]) continue;
     ui.indLast[i] = d.ind[i];
-    lv_obj_set_style_bg_color(ui.ind[i], C(d.ind[i] ? INDICATOR_BG[i] : C_CARD), 0);
-    lv_obj_set_style_text_color(ui.indLbl[i], C(d.ind[i] ? INDICATOR_FG[i] : C_DIM), 0);
+    uint8_t col = cfg.ind[i].color;
+    lv_obj_set_style_bg_color(ui.ind[i], C(d.ind[i] ? IND_COLOR_BG[col] : C_CARD), 0);
+    lv_obj_set_style_text_color(ui.indLbl[i], C(d.ind[i] ? IND_COLOR_FG[col] : C_DIM), 0);
   }
   static int lastBanner = -1;
   int bannerKey = s.bannerLvl * 2 + (flash ? 1 : 0);
@@ -764,7 +818,7 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
     lv_obj_set_style_bg_color(ui.tile[i], C(on ? C_AMBER_BG : C_CARD), 0);
     lv_obj_set_style_border_color(ui.tile[i], C(on ? C_AMBER : C_BORDER), 0);
     lv_obj_set_style_bg_color(ui.tileDot[i], C(on ? C_AMBER : 0x3A424B), 0);
-    lv_label_set_text(ui.tileState[i], on ? "ON" : (SWITCH_MOMENTARY[i] ? "HOLD" : "OFF"));
+    lv_label_set_text(ui.tileState[i], on ? "ON" : (cfg.sw[i].momentary ? "HOLD" : "OFF"));
     lv_obj_set_style_text_color(ui.tileState[i], C(on ? C_AMBER : C_MUTED), 0);
   }
   DASH_UNLOCK();
@@ -798,6 +852,7 @@ static void hideUpdateOverlay() {
 }
 
 static void uiStatus(const char* msg, uint32_t color) { DASH_LOCK(); setStatus(msg, color); DASH_UNLOCK(); }
+static void wifiOffUnlessWeb() { if (!ui.webOn) ota_wifiOff(); }
 static void uiProgress(int pct) {
   char buf[32]; snprintf(buf, sizeof(buf), "Downloading... %d%%", pct);
   DASH_LOCK();
@@ -815,9 +870,35 @@ void dash_ui_service(const DashState& s) {
   OtaReq req = ui_otaReq;
   ui_otaReq = OTA_NONE;
 
+  if (req == WEB_START) {
+    String info = "Web setup not available";
+    bool ok = dash_webStart && dash_webStart(info);
+    DASH_LOCK();
+    ui.webOn = ok;
+    lv_label_set_text(ui.webInfo, info.c_str());
+    lv_obj_set_style_text_color(ui.webInfo, C(ok ? C_GREEN : C_RED), 0);
+    if (ok) {
+      lv_label_set_text(lv_obj_get_child(ui.webBtn, 0), "Stop web setup");
+      styleBtn(ui.webBtn, C_AMBER, 0x111111, false);
+    }
+    DASH_UNLOCK();
+    if (dash_onDisplayResync) dash_onDisplayResync();
+    return;
+  }
+  if (req == WEB_STOP) {
+    if (dash_webStop) dash_webStop();
+    dash_ui_webStopped("Web setup is off.");
+    if (dash_onDisplayResync) dash_onDisplayResync();
+    return;
+  }
+
   if (req == NET_SCAN) {                              // takes 2-4 seconds
+    if (ui.webOn) {
+      DASH_LOCK(); lv_label_set_text(ui.wifiNote, "Stop web setup before scanning."); DASH_UNLOCK();
+      return;
+    }
     ui_netCount = ota_scan(ui_nets, ui_netRssi, MAX_NETS);
-    ota_wifiOff();
+    wifiOffUnlessWeb();
     if (dash_onDisplayResync) dash_onDisplayResync();
     DASH_LOCK();
     if (ui_netCount < 0) lv_label_set_text(ui.wifiNote, ota_lastError.c_str());
@@ -830,7 +911,7 @@ void dash_ui_service(const DashState& s) {
   if (dash_onUpdateStart) dash_onUpdateStart();     // outputs OFF before Wi-Fi / flashing
 
   uiStatus("Connecting to Wi-Fi...", C_MUTED);
-  if (!ota_wifiConnect()) { uiStatus(ota_lastError.c_str(), C_RED); ota_wifiOff(); return; }
+  if (!ota_wifiConnect()) { uiStatus(ota_lastError.c_str(), C_RED); wifiOffUnlessWeb(); return; }
 
   if (req == OTA_CHECK) {
     uiStatus("Checking for updates...", C_MUTED);
@@ -840,9 +921,13 @@ void dash_ui_service(const DashState& s) {
     else {
       String msg = "Version " + ota_latest + " available";
       uiStatus(msg.c_str(), C_AMBER);
-      DASH_LOCK(); UI_CLEAR(ui.installBtn, LV_OBJ_FLAG_HIDDEN); DASH_UNLOCK();
+      DASH_LOCK();
+      ui.updInstall = true;
+      lv_label_set_text(lv_obj_get_child(ui.updBtn, 0), "Install update");
+      styleBtn(ui.updBtn, C_AMBER, 0x111111, false);
+      DASH_UNLOCK();
     }
-    ota_wifiOff();
+    wifiOffUnlessWeb();
     if (dash_onDisplayResync) dash_onDisplayResync();
     return;
   }
@@ -859,6 +944,6 @@ void dash_ui_service(const DashState& s) {
   }
   DASH_LOCK(); hideUpdateOverlay(); DASH_UNLOCK();
   uiStatus(ota_lastError.c_str(), C_RED);
-  ota_wifiOff();
+  wifiOffUnlessWeb();
   if (dash_onDisplayResync) dash_onDisplayResync();
 }

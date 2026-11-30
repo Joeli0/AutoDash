@@ -21,8 +21,11 @@
 #include "version.h"          // #define FW_VERSION "x.y.z" (CI stamps this)
 
 // ===================== WHERE RELEASES LIVE =====================
-#define OTA_REPO     "Joeli0/AutoDash"
-#define OTA_BASE_URL "https://github.com/" OTA_REPO "/releases/latest/download/"
+#ifndef OTA_REPO
+  #define OTA_REPO   "Joeli0/AutoDash"     // default; can be changed from the web setup page
+#endif
+static String ota_repo = OTA_REPO;
+static String ota_base() { return "https://github.com/" + ota_repo + "/releases/latest/download/"; }
 
 // ===================== TLS ROOT CERTIFICATES =====================
 // The dash only accepts firmware from a server whose certificate chains to a
@@ -98,9 +101,10 @@ bool ota_wifiConnect(uint32_t timeoutMs = 15000) {
   String ssid = p.getString("ssid", "");
   String pass = p.getString("pass", "");
   p.end();
+  if (WiFi.status() == WL_CONNECTED) return true;        // already on (web setup running)
   if (ssid.length() == 0) { ota_lastError = "No Wi-Fi saved"; return false; }
 
-  WiFi.mode(WIFI_STA);
+  WiFi.mode((WiFi.getMode() & WIFI_AP) ? WIFI_AP_STA : WIFI_STA);   // keep the setup network up if it's on
   WiFi.begin(ssid.c_str(), pass.c_str());
   uint32_t t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < timeoutMs) delay(200);
@@ -149,7 +153,7 @@ int ota_check() {
   const char* keys[] = { "Location" };
   http.collectHeaders(keys, 1);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!http.begin(client, String(OTA_BASE_URL) + "version.txt")) {
+  if (!http.begin(client, ota_base() + "version.txt")) {
     ota_lastError = "Bad update URL"; return -1;
   }
   int code = http.GET();
@@ -199,7 +203,7 @@ bool ota_install(void (*progress)(int pct)) {
     if (progress && total > 0) progress((int)(100LL * cur / total));
   });
 
-  t_httpUpdate_return r = httpUpdate.update(client, String(OTA_BASE_URL) + "firmware.bin");
+  t_httpUpdate_return r = httpUpdate.update(client, ota_base() + "firmware.bin");
   if (r == HTTP_UPDATE_OK) return true;
   ota_lastError = httpUpdate.getLastErrorString();
   return false;

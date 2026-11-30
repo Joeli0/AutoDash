@@ -4,7 +4,7 @@
   DashState and edits DashControls, and the IO layer drives outputs from it.
 */
 #pragma once
-#include "dash_config.h"
+#include "dash_cfg.h"   // runtime settings (cfg), defaults from dash_config.h
 
 // ---------- inputs (filled by the IO layer; NAN = sensor fault / not present) ----------
 struct DashData {
@@ -48,8 +48,8 @@ void dash_evaluate(const DashData& d, DashState& s) {
 
   // running latch
   float v = ok(d.volts) ? d.volts : 0;
-  if (v > RUNNING_VOLTS || (ok(d.oilPsi) && d.oilPsi > RUNNING_PSI)) { s.running = true; belowSince = 0; }
-  else if (v < STOPPED_VOLTS) {
+  if (v > cfg.runningVolts || (ok(d.oilPsi) && d.oilPsi > cfg.runningPsi)) { s.running = true; belowSince = 0; }
+  else if (v < cfg.stoppedVolts) {
     if (!belowSince) belowSince = millis();
     if (millis() - belowSince > 5000) s.running = false;
   } else belowSince = 0;
@@ -57,13 +57,13 @@ void dash_evaluate(const DashData& d, DashState& s) {
   s.ioOk = d.ioOk;
 
   s.oil = !ok(d.oilPsi) ? L_FAULT : !s.running ? L_OFF
-        : d.oilPsi < OIL_ALARM ? L_ALARM : d.oilPsi < OIL_WARN ? L_WARN : L_OK;
-  s.coolant = !ok(d.coolantF) ? L_FAULT : d.coolantF >= TEMP_ALARM ? L_ALARM
-            : d.coolantF >= TEMP_WARN ? L_WARN : d.coolantF < TEMP_COLD ? L_COLD : L_OK;
-  s.volts = !ok(d.volts) ? L_FAULT : d.volts < VOLT_CRIT ? L_ALARM
-          : (d.volts < VOLT_LOW || d.volts > VOLT_HIGH) ? L_WARN : L_OK;
-  s.fuel = !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= FUEL_CRIT ? L_ALARM
-         : d.fuelPct <= FUEL_WARN ? L_WARN : L_OK;
+        : d.oilPsi < cfg.oilAlarm ? L_ALARM : d.oilPsi < cfg.oilWarn ? L_WARN : L_OK;
+  s.coolant = !ok(d.coolantF) ? L_FAULT : d.coolantF >= cfg.tempAlarm ? L_ALARM
+            : d.coolantF >= cfg.tempWarn ? L_WARN : d.coolantF < cfg.tempCold ? L_COLD : L_OK;
+  s.volts = !ok(d.volts) ? L_FAULT : d.volts < cfg.voltCrit ? L_ALARM
+          : (d.volts < cfg.voltLow || d.volts > cfg.voltHigh) ? L_WARN : L_OK;
+  s.fuel = !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= cfg.fuelCrit ? L_ALARM
+         : d.fuelPct <= cfg.fuelWarn ? L_WARN : L_OK;
 
   // banner, highest priority first
   if (!d.ioOk)                                  { s.bannerLvl = 1; s.banner = "NO SENSOR DATA"; }
@@ -75,8 +75,8 @@ void dash_evaluate(const DashData& d, DashState& s) {
   else if (s.fuel == L_FAULT)                   { s.bannerLvl = 1; s.banner = "CHECK FUEL SENDER"; }
   else if (s.coolant == L_WARN)                 { s.bannerLvl = 1; s.banner = "TEMP HIGH"; }
   else if (s.fuel != L_OK)                      { s.bannerLvl = 1; s.banner = "LOW FUEL"; }
-  else if (s.running && d.volts < NOT_CHARGING_VOLTS) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
-  else if (d.volts > VOLT_HIGH)                 { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
+  else if (s.running && d.volts < cfg.notCharging) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
+  else if (d.volts > cfg.voltHigh)                 { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
   else                                          { s.bannerLvl = 0; s.banner = s.running ? "RUNNING" : "ENGINE OFF"; }
 }
 
@@ -89,13 +89,13 @@ void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
     case MODE_MANUAL:  out = c.fanManual; break;
     case MODE_AUTO:
       if (!ok(d.cabF)) { out = 60; break; }                       // no cab sensor: fixed medium
-      if (ok(d.coolantF) && d.coolantF < AUTO_WARMUP_F) { out = FAN_MIN_PCT; break; } // no cold blast
+      if (ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; break; } // no cold blast
       {
         float deficit = c.setF - d.cabF;                           // how far below setpoint
-        out = deficit <= 0 ? FAN_MIN_PCT : (int)(FAN_MIN_PCT + deficit * 8);
+        out = deficit <= 0 ? cfg.fanMinPct : (int)(cfg.fanMinPct + deficit * 8);
       }
       break;
   }
-  if (out > 0 && out < FAN_MIN_PCT) out = FAN_MIN_PCT;
+  if (out > 0 && out < cfg.fanMinPct) out = cfg.fanMinPct;
   c.fanOut = constrain(out, 0, 100);
 }

@@ -3,12 +3,13 @@
 
   Display + touch start-up is taken from Waveshare's 09_lvgl_v8_demo.
   Screen size and touch are set in esp_panel_board_custom_conf.h
-  (ESP_PANEL_USE_1024_600_LCD = 1 for the 5B, ESP_OPEN_TOUCH = 1).
+  (ESP_PANEL_USE_1024_600_LCD = 0 for the 800x480 board, ESP_OPEN_TOUCH = 1).
 
   Arduino IDE > Tools:
     Board: ESP32S3 Dev Module        USB CDC On Boot: Enabled
     Flash Size: 16MB (128Mb)         PSRAM: OPI PSRAM
     Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS)
+  Libraries: lvgl 8.4.0, ESP32_Display_Panel 1.0.0, ArduinoJson 7.x
 */
 #include <Arduino.h>
 #include <esp_display_panel.hpp>
@@ -22,9 +23,12 @@
 #define DASH_LOCK()   esp_lv_adapter_lock(-1)
 #define DASH_UNLOCK() esp_lv_adapter_unlock()
 
-#include "dash_config.h"
+#include "version.h"
+#include "dash_config.h"     // factory defaults
 #include "dash_model.h"
 #include "dash_ui.h"
+#include "dash_settings.h"   // saved settings (FFat /config.json)
+#include "dash_web.h"        // web setup page
 #include "dash_io_sim.h"     // fake sensor data for bench testing; swapped for the Modbus layer later
 
 using namespace esp_panel::drivers;
@@ -103,10 +107,16 @@ void setup() {
   Serial.begin(115200);
   Serial.println("Auto Dash starting");
 
+  cfg_load();                            // saved settings, or factory defaults
+  ctl.setF = cfg.setpointDefault;
+
   startDisplay();
 
   dash_onUpdateStart = outputsOff;
   dash_onDisplayResync = displayResync;
+  dash_webStart = dash_webStartNow;
+  dash_webStop  = dash_webStopNow;
+  dash_web_attach(&data, &state, &ctl);
   dash_ui_setup(&ctl);
   io_setup();
 
@@ -129,5 +139,6 @@ void loop() {
     displayResync();
   }
   dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
+  dash_web_loop();                        // web setup page, when it's on
   delay(5);
 }
