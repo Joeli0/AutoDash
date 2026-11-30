@@ -139,7 +139,7 @@ function render() {
 
   const sections = [
     section("Switch panel", "Names of the 8 relay switches. 'Hold only' = on while your finger is on it (horn).", sw),
-    section("Indicator lights", "Names and colors of the 6 indicator lights on the engine page.", ind),
+    section("Indicator lights", "Names and colors of the 6 indicator lights on the engine page. Shown exactly as typed, e.g. \"<< Left\" or \"Right >>\".", ind),
     section("Warning limits", "When gauges turn yellow (warning) or red and flash (alarm).",
       el("div", { class: "grid" },
         num("Oil alarm below", "limits.oilAlarm", 1, "psi"), num("Oil warning below", "limits.oilWarn", 1, "psi"),

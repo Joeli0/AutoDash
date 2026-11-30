@@ -658,11 +658,7 @@ void dash_ui_applyConfig() {
     ui.g[i].last = (Lvl)255; ui.g[i].text[0] = 0;      // force a redraw
   }
   for (int i = 0; i < 6; i++) {
-    char buf[40];
-    if (i == 0)      snprintf(buf, sizeof(buf), LV_SYMBOL_LEFT " %s", cfg.ind[i].label);
-    else if (i == 1) snprintf(buf, sizeof(buf), "%s " LV_SYMBOL_RIGHT, cfg.ind[i].label);
-    else             snprintf(buf, sizeof(buf), "%s", cfg.ind[i].label);
-    lv_label_set_text(ui.indLbl[i], buf);
+    lv_label_set_text(ui.indLbl[i], cfg.ind[i].label);   // exactly what's typed in web setup
     ui.indLast[i] = -1;
   }
   for (int i = 0; i < 8; i++) {
