@@ -39,6 +39,7 @@ static bool web_locked() { return web_state && web_state->running && !dash_simul
 
 static bool web_auth() {
   web_lastActive = millis();
+  Serial.printf("[WEB] %s %s\n", web_srv->method() == HTTP_POST ? "POST" : "GET", web_srv->uri().c_str());
   if (web_srv->authenticate(WEB_USER, cfg_webPassword().c_str())) return true;
   web_srv->requestAuthentication(BASIC_AUTH, "Auto Dash");
   return false;

@@ -77,11 +77,29 @@ function el(tag, attrs, ...kids) {
 function msg(text, kind) { const m = $("#msg"); m.textContent = text || ""; m.className = kind || ""; }
 function markDirty() { dirty = true; $("#save").disabled = engineRunning; msg("Unsaved changes"); }
 
-async function api(path, opts) {
-  const r = await fetch(path, opts);
-  const t = await r.text();
-  if (!r.ok) throw new Error(t || ("HTTP " + r.status));
-  return t ? JSON.parse(t) : {};
+// The dash serves one request at a time, so requests wait their turn here,
+// and a dropped connection is retried a couple of times before giving up.
+let queue = Promise.resolve();
+function api(path, opts) {
+  const run = async () => {
+    let lastErr;
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await fetch(path, Object.assign({ cache: "no-store" }, opts));
+        const t = await r.text();
+        if (!r.ok) throw Object.assign(new Error(t || ("HTTP " + r.status)), { fromDash: true });
+        return t ? JSON.parse(t) : {};
+      } catch (e) {
+        if (e.fromDash) throw e;                       // the dash answered with an error: don't retry
+        lastErr = e;
+        await new Promise(res => setTimeout(res, 400 * (i + 1)));
+      }
+    }
+    throw new Error("The dash didn't answer (" + lastErr.message + "). Check it's still in web setup.");
+  };
+  const p = queue.then(run, run);
+  queue = p.catch(() => {});
+  return p;
 }
 
 // --- input helpers bound to a path inside cfg
@@ -160,7 +178,7 @@ function render() {
 
 async function loadConfig() {
   try { cfg = await api("/api/config"); dirty = false; render(); $("#save").disabled = true; msg(""); }
-  catch (e) { msg("Couldn't load settings: " + e.message, "err"); }
+  catch (e) { msg("Couldn't load settings: " + e.message + " Tap 'Undo changes' to try again.", "err"); }
 }
 
 async function save() {
@@ -192,7 +210,10 @@ async function resetDefaults() {
   catch (e) { msg(e.message, "err"); }
 }
 
+let polling = false;
 async function poll() {
+  if (polling) return;                                 // previous one still waiting
+  polling = true;
   try {
     const s = await api("/api/status");
     $("#ver").textContent = "v" + s.version;
@@ -208,12 +229,13 @@ async function poll() {
       .map(([n, v, u]) => el("div", {}, el("b", { text: v }), el("span", { text: n + " (" + u + ")" }))),
       el("div", {}, el("b", { text: s.banner, style: "font-size:16px" }), el("span", { text: "Status" })));
   } catch (e) { $("#eng").textContent = "Dash not responding"; $("#eng").className = "pill bad"; }
+  finally { polling = false; }
 }
 
 $("#save").addEventListener("click", save);
 $("#reload").addEventListener("click", () => { if (!dirty || confirm("Discard unsaved changes?")) loadConfig(); });
 window.addEventListener("beforeunload", e => { if (dirty) { e.preventDefault(); e.returnValue = ""; } });
-loadConfig(); poll(); setInterval(poll, 2000);
+loadConfig().then(() => { poll(); setInterval(poll, 2000); });
 </script>
 </body>
 </html>
