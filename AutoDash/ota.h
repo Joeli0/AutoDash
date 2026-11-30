@@ -21,7 +21,8 @@
 #include "version.h"          // #define FW_VERSION "x.y.z" (CI stamps this)
 
 // ===================== WHERE RELEASES LIVE =====================
-#define OTA_BASE_URL "https://github.com/Joeli0/AutoDash/releases/latest/download/"
+#define OTA_REPO     "Joeli0/AutoDash"
+#define OTA_BASE_URL "https://github.com/" OTA_REPO "/releases/latest/download/"
 
 // ===================== TLS ROOT CERTIFICATES =====================
 // The dash only accepts firmware from a server whose certificate chains to a

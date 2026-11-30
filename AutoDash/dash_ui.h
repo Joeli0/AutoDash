@@ -577,6 +577,7 @@ static void buildSettings(lv_obj_t* p) {
   char ver[32];
   snprintf(ver, sizeof(ver), "Version %s", FW_VERSION);
   label(f, ver, F_L, C_TEXT);
+  label(f, "Updates from " OTA_REPO, F_S, C_MUTED);
   lv_obj_t* chk = button(f, "Check for updates", F_M, lv_pct(100), S(60), onCheck, NULL);
   (void)chk;
   ui.installBtn = button(f, "Install update", F_M, lv_pct(100), S(60), onInstall, NULL);
