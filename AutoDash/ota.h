@@ -35,11 +35,28 @@
 // fake firmware. Set back to 0 before the dash goes on the tractor.
 #define OTA_INSECURE_TEST 0
 
+// ===================== SECURE CLIENT =====================
+// Work-around for arduino-esp32 3.0.x: HTTPClient calls stop() before every
+// connect, and stop() wipes the "use the certificate bundle" hook, so the
+// next TLS handshake fails with "No CA Chain is set". Re-attach the bundle
+// right before each connection.
+class OtaClient : public NetworkClientSecure {
+public:
+  int connect(const char* host, uint16_t port, int32_t timeout) override {
+    attach_ssl_certificate_bundle(sslclient.get(), true);
+    return NetworkClientSecure::connect(host, port, timeout);
+  }
+  int connect(IPAddress ip, uint16_t port, int32_t timeout) override {
+    attach_ssl_certificate_bundle(sslclient.get(), true);
+    return NetworkClientSecure::connect(ip, port, timeout);
+  }
+};
+
 // ===================== STATE =====================
 static String ota_lastError = "";
 static String ota_latest = "";
 
-static void ota_setupClient(WiFiClientSecure& c) {
+static void ota_setupClient(OtaClient& c) {
 #if OTA_INSECURE_TEST
   c.setInsecure();
 #else
@@ -124,7 +141,7 @@ void ota_wifiOff() {
 // ===================== CHECK =====================
 // Returns 1 = newer version available (in ota_latest), 0 = up to date, -1 = error
 int ota_check() {
-  WiFiClientSecure client;
+  OtaClient client;
   ota_setupClient(client);
 
   HTTPClient http;
@@ -172,7 +189,7 @@ int ota_check() {
 // progress(pct) is called while downloading. Returns false on failure;
 // on success the caller should restart.
 bool ota_install(void (*progress)(int pct)) {
-  WiFiClientSecure client;
+  OtaClient client;
   ota_setupClient(client);
 
   httpUpdate.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
