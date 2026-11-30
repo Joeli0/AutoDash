@@ -77,6 +77,7 @@ static struct {
 enum OtaReq { OTA_NONE, OTA_CHECK, OTA_INSTALL, NET_SCAN };
 static volatile OtaReq ui_otaReq = OTA_NONE;
 static bool ui_running = false;          // copy of state.running for event callbacks
+bool dash_simulation = false;            // set by dash_io_sim.h: demo data, engine check off
 void (*dash_onUpdateStart)() = nullptr;  // set by the sketch: switch every output OFF
 
 // ===================== HELPERS =====================
@@ -448,11 +449,11 @@ static void setStatus(const char* msg, uint32_t color) {   // caller holds the l
   lv_obj_set_style_text_color(ui.status, C(color), 0);
 }
 static void onCheck(lv_event_t* e) {
-  if (ui_running) { setStatus("Stop the engine first", C_AMBER); return; }
+  if (ui_running && !dash_simulation) { setStatus("Stop the engine first", C_AMBER); return; }
   setStatus("Starting...", C_MUTED); ui_otaReq = OTA_CHECK;
 }
 static void onInstall(lv_event_t* e) {
-  if (ui_running) { setStatus("Stop the engine first", C_AMBER); return; }
+  if (ui_running && !dash_simulation) { setStatus("Stop the engine first", C_AMBER); return; }
   setStatus("Starting...", C_MUTED); ui_otaReq = OTA_INSTALL;
 }
 static void onSaveWifi(lv_event_t* e) {
@@ -774,7 +775,7 @@ void dash_ui_service(const DashState& s) {
     DASH_UNLOCK();
     return;
   }
-  if (s.running) { uiStatus("Stop the engine first", C_AMBER); return; }
+  if (s.running && !dash_simulation) { uiStatus("Stop the engine first", C_AMBER); return; }
 
   if (dash_onUpdateStart) dash_onUpdateStart();     // outputs OFF before Wi-Fi / flashing
 

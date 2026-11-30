@@ -5,7 +5,8 @@
 #pragma once
 #include "dash_model.h"
 
-void io_setup() {}
+extern bool dash_simulation;
+void io_setup() { dash_simulation = true; }   // fake data: don't block updates on "engine running"
 
 void io_read(DashData& d) {
   float t = millis() / 1000.0f;
