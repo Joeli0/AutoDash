@@ -39,7 +39,7 @@ jobs:
             V="${GITHUB_REF_NAME#v}"
             echo "#define FW_VERSION \"$V\"" > AutoDash/version.h
           else
-            V=$(grep -o '"[0-9.]*"' AutoDash/version.h | tr -d '"')
+            V=$(sed -n 's/^#define FW_VERSION *"\([0-9.]*\)".*/\1/p' AutoDash/version.h)
           fi
           echo "version=$V" >> "$GITHUB_OUTPUT"
           if gh release view "v$V" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
