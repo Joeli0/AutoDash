@@ -461,6 +461,14 @@ static void onSaveWifi(lv_event_t* e) {
   kbHide();
   lv_label_set_text(ui.wifiNote, "Saved.");
 }
+// Show / hide the Wi-Fi password while typing
+static void onShowPass(lv_event_t* e) {
+  lv_obj_t* btn = (lv_obj_t*)lv_event_get_target(e);
+  bool hidden = lv_textarea_get_password_mode(ui.pass);
+  lv_textarea_set_password_mode(ui.pass, !hidden);
+  lv_label_set_text(lv_obj_get_child(btn, 0), hidden ? LV_SYMBOL_EYE_CLOSE " Hide" : LV_SYMBOL_EYE_OPEN " Show");
+}
+
 static void onTextarea(lv_event_t* e) { kbShow((lv_obj_t*)lv_event_get_target(e)); }
 static void onKeyboard(lv_event_t* e) {
   lv_event_code_t c = lv_event_get_code(e);
@@ -599,7 +607,12 @@ static void buildSettings(lv_obj_t* p) {
   lv_textarea_set_text(ui.ssid, ota_savedSsid().c_str());
   button(sr, LV_SYMBOL_REFRESH " Scan", F_M, S(120), S(52), onScan, NULL);
   label(w, "Password", F_S, C_MUTED);
-  ui.pass = textarea(w, "Password", true);
+  lv_obj_t* pr = row(w, S(10));
+  lv_obj_set_size(pr, lv_pct(100), S(52));
+  ui.pass = textarea(pr, "Password", true);
+  lv_obj_set_width(ui.pass, 10);
+  lv_obj_set_flex_grow(ui.pass, 1);
+  button(pr, LV_SYMBOL_EYE_OPEN " Show", F_M, S(120), S(52), onShowPass, NULL);
   button(w, "Save Wi-Fi", F_M, lv_pct(100), S(60), onSaveWifi, NULL);
   ui.wifiNote = label(w, "Wi-Fi is only on while checking or installing.", F_S, C_MUTED);
   lv_obj_set_width(ui.wifiNote, lv_pct(100));

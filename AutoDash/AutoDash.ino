@@ -61,7 +61,7 @@ static void startDisplay() {
   auto *lcd_bus = lcd->getBus();
   if (lcd_bus->getBasicAttributes().type == ESP_PANEL_BUS_TYPE_RGB) {
     lcd->configFrameBufferNumber(frame_buffer_count);
-    static_cast<BusRGB *>(lcd_bus)->configRGB_BounceBufferSize(lcd->getFrameWidth() * 10);
+    static_cast<BusRGB *>(lcd_bus)->configRGB_BounceBufferSize(lcd->getFrameWidth() * 20);   // bigger buffer = steadier image
   }
 
   assert(board->begin());
