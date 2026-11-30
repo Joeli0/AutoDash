@@ -1,0 +1,117 @@
+/*
+  AUTO DASH - Waveshare ESP32-S3-Touch-LCD-5B
+
+  Display + touch start-up is taken from Waveshare's 09_lvgl_v8_demo.
+  Screen size and touch are set in esp_panel_board_custom_conf.h
+  (ESP_PANEL_USE_1024_600_LCD = 1 for the 5B, ESP_OPEN_TOUCH = 1).
+
+  Arduino IDE > Tools:
+    Board: ESP32S3 Dev Module        USB CDC On Boot: Enabled
+    Flash Size: 16MB (128Mb)         PSRAM: OPI PSRAM
+    Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS)
+*/
+#include <Arduino.h>
+#include <esp_display_panel.hpp>
+#include <esp_err.h>
+#include <lvgl.h>
+#include "esp_lv_adapter_arduino.h"
+
+// LVGL runs in its own task (started by Waveshare's adapter); our code must
+// hold its lock whenever it touches the screen from loop().
+#define DASH_LOCK()   esp_lv_adapter_lock(-1)
+#define DASH_UNLOCK() esp_lv_adapter_unlock()
+
+#include "dash_config.h"
+#include "dash_model.h"
+#include "dash_ui.h"
+#include "dash_io_sim.h"     // fake sensor data for bench testing; swapped for the Modbus layer later
+
+using namespace esp_panel::drivers;
+using namespace esp_panel::board;
+
+DashData     data;
+DashState    state;
+DashControls ctl;
+
+// Called before Wi-Fi / firmware flashing: put every output in a safe state.
+void outputsOff() {
+  for (int i = 0; i < 8; i++) ctl.sw[i] = false;
+  ctl.mode = MODE_OFF;
+  ctl.fanOut = 0;
+  io_write(ctl);
+}
+
+// ---------- display + touch start-up (from Waveshare's demo) ----------
+static void startDisplay() {
+  Board *board = new Board();
+  if ((board == nullptr) || !board->init()) {
+    Serial.println("Board init failed");
+    while (true) delay(1000);
+  }
+
+  const esp_lv_adapter_rotation_t rotation = ESP_LV_ADAPTER_ROTATE_0;
+  const esp_lv_adapter_tear_avoid_mode_t tear_mode = ESP_LV_ADAPTER_TEAR_AVOID_MODE_DEFAULT_RGB;
+  const uint8_t frame_buffer_count = esp_lv_adapter_get_required_frame_buffer_count(tear_mode, rotation);
+
+  LCD *lcd = board->getLCD();
+  if (lcd == nullptr) {
+    Serial.println("LCD device is not available");
+    while (true) delay(1000);
+  }
+  auto *lcd_bus = lcd->getBus();
+  if (lcd_bus->getBasicAttributes().type == ESP_PANEL_BUS_TYPE_RGB) {
+    lcd->configFrameBufferNumber(frame_buffer_count);
+    static_cast<BusRGB *>(lcd_bus)->configRGB_BounceBufferSize(lcd->getFrameWidth() * 10);
+  }
+
+  assert(board->begin());
+
+  esp_lv_adapter_config_t adapter_config = ESP_LV_ADAPTER_DEFAULT_CONFIG();
+  adapter_config.task_stack_size = 12 * 1024;
+  adapter_config.task_priority = 2;
+  adapter_config.task_core_id = ARDUINO_RUNNING_CORE;
+  ESP_ERROR_CHECK(esp_lv_adapter_init(&adapter_config));
+
+  esp_lv_adapter_display_config_t disp_config = ESP_LV_ADAPTER_DISPLAY_RGB_DEFAULT_CONFIG(
+    lcd, lcd->getFrameWidth(), lcd->getFrameHeight(), rotation
+  );
+  disp_config.profile.use_psram = true;
+
+  lv_display_t *disp = esp_lv_adapter_register_display(&disp_config);
+  assert(disp != nullptr);
+
+  if (board->getTouch() != nullptr) {
+    esp_lv_adapter_touch_config_t touch_config = ESP_LV_ADAPTER_TOUCH_DEFAULT_CONFIG(disp, board->getTouch());
+    lv_indev_t *touch = esp_lv_adapter_register_touch(&touch_config);
+    assert(touch != nullptr);
+  }
+
+  ESP_ERROR_CHECK(esp_lv_adapter_start());
+}
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("Auto Dash starting");
+
+  startDisplay();
+
+  dash_onUpdateStart = outputsOff;
+  dash_ui_setup(&ctl);
+  io_setup();
+
+  Serial.println("Auto Dash ready");
+}
+
+void loop() {
+  static unsigned long last = 0;
+  if (millis() - last >= 100) {            // 10 updates per second
+    last = millis();
+    io_read(data);
+    dash_evaluate(data, state);
+    dash_climate(data, state, ctl);
+    io_write(ctl);
+    dash_ui_update(data, state, ctl);
+  }
+  dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
+  delay(5);
+}

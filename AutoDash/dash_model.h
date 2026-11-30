@@ -1,0 +1,101 @@
+/*
+  AUTO DASH - data model, alarm logic and climate logic.
+  No LVGL and no hardware here: the IO layer fills DashData, the GUI shows
+  DashState and edits DashControls, and the IO layer drives outputs from it.
+*/
+#pragma once
+#include "dash_config.h"
+
+// ---------- inputs (filled by the IO layer; NAN = sensor fault / not present) ----------
+struct DashData {
+  float oilPsi   = NAN;
+  float coolantF = NAN;
+  float volts    = NAN;
+  float fuelPct  = NAN;
+  float cabF     = NAN;
+  float cabRh    = NAN;
+  bool  ind[6]   = {};      // indicator inputs
+  bool  ioOk     = false;   // true once the bus/devices are answering
+};
+
+// ---------- outputs (edited by the GUI, written by the IO layer) ----------
+enum ClimateMode : uint8_t { MODE_OFF, MODE_MANUAL, MODE_AUTO, MODE_DEFROST };
+
+struct DashControls {
+  volatile bool sw[8]     = {};          // relay outputs
+  volatile uint8_t mode   = MODE_AUTO;
+  volatile int setF       = 70;
+  volatile int fanManual  = 60;          // % in Manual
+  int fanOut              = 0;           // % actually sent to the blower (computed)
+};
+
+// ---------- evaluated state (what the GUI shows) ----------
+enum Lvl : uint8_t { L_OFF, L_COLD, L_OK, L_WARN, L_ALARM, L_FAULT };
+
+struct DashState {
+  bool running = false;
+  bool ioOk    = false;
+  Lvl oil = L_FAULT, coolant = L_FAULT, volts = L_FAULT, fuel = L_FAULT;
+  uint8_t bannerLvl = 0;          // 0 normal, 1 warning, 2 alarm
+  const char* banner = "ENGINE OFF";
+};
+
+static inline bool ok(float v) { return !isnan(v); }
+
+// ---------- alarm logic ----------
+void dash_evaluate(const DashData& d, DashState& s) {
+  static unsigned long belowSince = 0;
+
+  // running latch
+  float v = ok(d.volts) ? d.volts : 0;
+  if (v > RUNNING_VOLTS || (ok(d.oilPsi) && d.oilPsi > RUNNING_PSI)) { s.running = true; belowSince = 0; }
+  else if (v < STOPPED_VOLTS) {
+    if (!belowSince) belowSince = millis();
+    if (millis() - belowSince > 5000) s.running = false;
+  } else belowSince = 0;
+
+  s.ioOk = d.ioOk;
+
+  s.oil = !ok(d.oilPsi) ? L_FAULT : !s.running ? L_OFF
+        : d.oilPsi < OIL_ALARM ? L_ALARM : d.oilPsi < OIL_WARN ? L_WARN : L_OK;
+  s.coolant = !ok(d.coolantF) ? L_FAULT : d.coolantF >= TEMP_ALARM ? L_ALARM
+            : d.coolantF >= TEMP_WARN ? L_WARN : d.coolantF < TEMP_COLD ? L_COLD : L_OK;
+  s.volts = !ok(d.volts) ? L_FAULT : d.volts < VOLT_CRIT ? L_ALARM
+          : (d.volts < VOLT_LOW || d.volts > VOLT_HIGH) ? L_WARN : L_OK;
+  s.fuel = !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= FUEL_CRIT ? L_ALARM
+         : d.fuelPct <= FUEL_WARN ? L_WARN : L_OK;
+
+  // banner, highest priority first
+  if (!d.ioOk)                                  { s.bannerLvl = 1; s.banner = "NO SENSOR DATA"; }
+  else if (s.oil == L_ALARM)                    { s.bannerLvl = 2; s.banner = "LOW OIL PRESSURE"; }
+  else if (s.coolant == L_ALARM)                { s.bannerLvl = 2; s.banner = "ENGINE OVERHEAT"; }
+  else if (s.volts == L_ALARM)                  { s.bannerLvl = 2; s.banner = "LOW VOLTAGE"; }
+  else if (s.oil == L_FAULT)                    { s.bannerLvl = 1; s.banner = "CHECK OIL SENSOR"; }
+  else if (s.coolant == L_FAULT)                { s.bannerLvl = 1; s.banner = "CHECK TEMP SENSOR"; }
+  else if (s.fuel == L_FAULT)                   { s.bannerLvl = 1; s.banner = "CHECK FUEL SENDER"; }
+  else if (s.coolant == L_WARN)                 { s.bannerLvl = 1; s.banner = "TEMP HIGH"; }
+  else if (s.fuel != L_OK)                      { s.bannerLvl = 1; s.banner = "LOW FUEL"; }
+  else if (s.running && d.volts < NOT_CHARGING_VOLTS) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
+  else if (d.volts > VOLT_HIGH)                 { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
+  else                                          { s.bannerLvl = 0; s.banner = s.running ? "RUNNING" : "ENGINE OFF"; }
+}
+
+// ---------- climate logic: works out the blower % ----------
+void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
+  int out = 0;
+  switch (c.mode) {
+    case MODE_OFF:     out = 0; break;
+    case MODE_DEFROST: out = 100; break;
+    case MODE_MANUAL:  out = c.fanManual; break;
+    case MODE_AUTO:
+      if (!ok(d.cabF)) { out = 60; break; }                       // no cab sensor: fixed medium
+      if (ok(d.coolantF) && d.coolantF < AUTO_WARMUP_F) { out = FAN_MIN_PCT; break; } // no cold blast
+      {
+        float deficit = c.setF - d.cabF;                           // how far below setpoint
+        out = deficit <= 0 ? FAN_MIN_PCT : (int)(FAN_MIN_PCT + deficit * 8);
+      }
+      break;
+  }
+  if (out > 0 && out < FAN_MIN_PCT) out = FAN_MIN_PCT;
+  c.fanOut = constrain(out, 0, 100);
+}
