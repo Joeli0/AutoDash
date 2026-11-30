@@ -25,10 +25,6 @@ Tractor engine monitor and control panel on a Waveshare ESP32-S3-Touch-LCD-5 (80
 
 ## Release an update
 
-```
-git tag v0.3.2
-git push origin v0.3.2
-```
-
-GitHub Actions builds and publishes the release. On the dash (engine off):
+Change `FW_VERSION` in `AutoDash/version.h` (for example to `"0.3.2"`) and push to `main`.
+GitHub Actions builds `firmware.bin` and publishes release `v0.3.2`. On the dash (engine off):
 Settings > Check for updates > Install update.
