@@ -9,8 +9,9 @@ name: Build and release firmware
 on:
   push:
     branches: [main]
-    paths:
-      - 'AutoDash/version.h'
+    paths:                  # every code change is test-built; a release is only
+      - 'AutoDash/**'        # published when version.h has a new version number
+      - 'config/**'
       - '.github/workflows/release.yml'
     tags: ['v*']
   workflow_dispatch:        # "Run workflow" button on the Actions tab
