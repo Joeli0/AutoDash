@@ -84,6 +84,7 @@ void (*dash_onUpdateStart)() = nullptr;  // set by the sketch: switch every outp
 void (*dash_onDisplayResync)() = nullptr; // set by the sketch: re-sync the RGB panel image
 bool (*dash_webStart)(String& info) = nullptr; // set by the sketch (dash_web.h)
 void (*dash_webStop)() = nullptr;
+void (*dash_busOpen)() = nullptr;        // set by the sketch (dash_bus.h)
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -448,6 +449,7 @@ static void setStatus(const char* msg, uint32_t color) {   // caller holds the l
   lv_label_set_text(ui.status, msg);
   lv_obj_set_style_text_color(ui.status, C(color), 0);
 }
+static void onBusBtn(lv_event_t* e) { if (dash_busOpen) dash_busOpen(); }
 static void onWebBtn(lv_event_t* e) {
   if (!ui.webOn && ui_running && !dash_simulation) { lv_label_set_text(ui.webInfo, "Stop the engine first."); return; }
   lv_label_set_text(ui.webInfo, ui.webOn ? "Stopping web setup..." : "Starting web setup...");
@@ -596,6 +598,7 @@ static void buildSettings(lv_obj_t* p) {
   lv_obj_set_flex_grow(ui.updBtn, 1);
   ui.webBtn = button(br, "Web setup", F_M, 10, S(56), onWebBtn, NULL);
   lv_obj_set_flex_grow(ui.webBtn, 1);
+  button(f, "RS485 bus test", F_M, lv_pct(100), S(56), onBusBtn, NULL);
   ui.bar = lv_bar_create(f);
   lv_obj_set_size(ui.bar, lv_pct(100), S(12));
   lv_bar_set_range(ui.bar, 0, 100);
