@@ -8,6 +8,7 @@
 #include <FFat.h>
 #include <ArduinoJson.h>
 #include <Preferences.h>
+#include <utility>
 #include "dash_cfg.h"
 
 #define CFG_PATH "/config.json"
@@ -43,6 +44,75 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   cl["setpoint"] = c.setpointDefault; cl["fanMin"] = c.fanMinPct; cl["warmup"] = c.autoWarmupF;
   JsonObject s = doc["system"].to<JsonObject>();
   s["repo"] = c.repo; s["name"] = c.deviceName;
+
+  JsonObject io = doc["io"].to<JsonObject>();
+  io["demo"] = c.demo;
+  io["busSwap"] = c.busSwap;
+  JsonObject ins = io["inputs"].to<JsonObject>();
+  for (int i = 0; i < IN_COUNT; i++) {
+    const InputCfg& x = c.in[i];
+    JsonObject o = ins[GAUGE_IN_KEYS[i]].to<JsonObject>();
+    o["addr"] = x.addr; o["ch"] = x.ch; o["kind"] = SENSOR_KIND_NAMES[x.kind];
+    o["mv1"] = x.mv1; o["val1"] = x.val1; o["mv2"] = x.mv2; o["val2"] = x.val2;
+    o["pullup"] = x.pullup; o["supply"] = x.supplyMv;
+    JsonArray t = o["table"].to<JsonArray>();
+    for (int k = 0; k < x.points; k++) { JsonArray r = t.add<JsonArray>(); r.add(x.ohm[k]); r.add(x.val[k]); }
+    o["faultLow"] = x.faultLowMv; o["faultHigh"] = x.faultHighMv;
+  }
+  JsonArray ia = io["indicators"].to<JsonArray>();
+  for (int i = 0; i < 6; i++) { JsonObject o = ia.add<JsonObject>(); o["addr"] = c.indIn[i].addr; o["ch"] = c.indIn[i].ch; o["invert"] = c.indIn[i].invert; }
+  JsonArray sa = io["switches"].to<JsonArray>();
+  for (int i = 0; i < 8; i++) { JsonObject o = sa.add<JsonObject>(); o["addr"] = c.swOut[i].addr; o["ch"] = c.swOut[i].ch; }
+}
+
+static bool cfg_pin(JsonVariantConst o, PinCfg& p, const String& what, String& err) {
+  if (o.isNull()) return true;
+  int a = o["addr"] | (int)p.addr, ch = o["ch"] | (int)p.ch;
+  if (a < 0 || a > 247) { err = what + ": board address must be 0-247 (0 = not connected)"; return false; }
+  if (ch < 1 || ch > 8) { err = what + ": channel must be 1-8"; return false; }
+  p.addr = a; p.ch = ch; p.invert = o["invert"] | p.invert;
+  return true;
+}
+
+static bool cfg_input(JsonVariantConst o, InputCfg& x, const char* name, String& err) {
+  if (o.isNull()) return true;
+  String what = String(name) + " sensor";
+  int a = o["addr"] | (int)x.addr, ch = o["ch"] | (int)x.ch;
+  if (a < 0 || a > 247) { err = what + ": board address must be 0-247 (0 = not connected)"; return false; }
+  if (ch < 1 || ch > 8) { err = what + ": channel must be 1-8"; return false; }
+  x.addr = a; x.ch = ch;
+  const char* k = o["kind"] | SENSOR_KIND_NAMES[x.kind];
+  if (strcmp(k, "linear") == 0) x.kind = SK_LINEAR;
+  else if (strcmp(k, "resistive") == 0) x.kind = SK_RESISTIVE;
+  else { err = what + ": unknown sensor type"; return false; }
+  x.mv1 = o["mv1"] | x.mv1; x.val1 = o["val1"] | x.val1; x.mv2 = o["mv2"] | x.mv2; x.val2 = o["val2"] | x.val2;
+  x.pullup = o["pullup"] | x.pullup; x.supplyMv = o["supply"] | x.supplyMv;
+  x.faultLowMv = o["faultLow"] | x.faultLowMv; x.faultHighMv = o["faultHigh"] | x.faultHighMv;
+  JsonArrayConst t = o["table"];
+  if (!t.isNull()) {
+    if (t.size() > IO_TABLE_MAX) { err = what + ": table can have up to " + String(IO_TABLE_MAX) + " rows"; return false; }
+    x.points = 0;
+    for (JsonVariantConst r : t) {
+      float ohm = r[0] | NAN, val = r[1] | NAN;
+      if (isnan(ohm) || isnan(val) || ohm < 0) { err = what + ": every table row needs ohms (0 or more) and a value"; return false; }
+      x.ohm[x.points] = ohm; x.val[x.points] = val; x.points++;
+    }
+    // keep the table sorted by ohms
+    for (int i = 1; i < x.points; i++)
+      for (int j = i; j > 0 && x.ohm[j] < x.ohm[j - 1]; j--) { std::swap(x.ohm[j], x.ohm[j - 1]); std::swap(x.val[j], x.val[j - 1]); }
+  }
+  if (x.kind == SK_LINEAR) {
+    if (x.mv1 == x.mv2) { err = what + ": the two calibration points need different mV readings"; return false; }
+  } else {
+    if (x.pullup <= 0) { err = what + ": pull-up resistor must be more than 0 ohms"; return false; }
+    if (x.supplyMv < 1000 || x.supplyMv > 10000) { err = what + ": pull-up supply must be 1000-10000 mV"; return false; }
+    if (x.points < 2) { err = what + ": the ohms table needs at least 2 rows"; return false; }
+    for (int i = 1; i < x.points; i++)
+      if (x.ohm[i] == x.ohm[i - 1]) { err = what + ": two table rows have the same ohms"; return false; }
+  }
+  if (x.faultLowMv < 0 || x.faultHighMv < 0) { err = what + ": fault limits can't be negative"; return false; }
+  if (x.faultHighMv > 0 && x.faultLowMv >= x.faultHighMv) { err = what + ": fault low must be below fault high"; return false; }
+  return true;
 }
 
 // ---------------------------------------------------------------- from JSON + checks
@@ -133,6 +203,20 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
   if (!s.isNull()) {
     if (!s["repo"].isNull()) cfg_copyStr(n.repo, sizeof(n.repo), s["repo"] | "");
     if (!s["name"].isNull()) cfg_copyStr(n.deviceName, sizeof(n.deviceName), s["name"] | "");
+  }
+
+  JsonObjectConst io = doc["io"];
+  if (!io.isNull()) {
+    n.demo = io["demo"] | n.demo;
+    n.busSwap = io["busSwap"] | n.busSwap;
+    const char* names[IN_COUNT] = { "Oil", "Coolant", "Battery", "Fuel" };
+    for (int i = 0; i < IN_COUNT; i++)
+      if (!cfg_input(io["inputs"][GAUGE_IN_KEYS[i]], n.in[i], names[i], err)) return false;
+    JsonArrayConst ia = io["indicators"], sa = io["switches"];
+    if (!ia.isNull() && ia.size() != 6) { err = "Expected 6 indicator inputs"; return false; }
+    if (!sa.isNull() && sa.size() != 8) { err = "Expected 8 switch outputs"; return false; }
+    for (int i = 0; i < 6 && !ia.isNull(); i++) if (!cfg_pin(ia[i], n.indIn[i], "Indicator " + String(i + 1), err)) return false;
+    for (int i = 0; i < 8 && !sa.isNull(); i++) if (!cfg_pin(sa[i], n.swOut[i], "Switch " + String(i + 1), err)) return false;
   }
 
   // ---- sanity checks (so a typo can't leave the dash showing nonsense)

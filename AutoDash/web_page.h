@@ -26,6 +26,8 @@ main{padding:16px;display:grid;gap:16px;align-content:start;min-width:0}
   nav{top:61px;z-index:4;background:var(--bg);flex-direction:row;overflow-x:auto;padding:8px 12px;border-bottom:1px solid var(--line)}
   nav button{flex:0 0 auto;white-space:nowrap}
   nav button.on{box-shadow:inset 0 -3px 0 var(--amber)}
+  main .trow{grid-template-columns:1fr 1fr;padding-bottom:8px;border-bottom:1px solid var(--line)}
+  main .trow > span:empty{display:none}
 }
 section{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px}
 section h2{font-size:15px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:0 0 4px}
@@ -50,6 +52,22 @@ button:disabled{opacity:.5;cursor:default}
 #msg{flex:1 1 240px;font-size:15px}
 #msg.ok{color:var(--green)}#msg.err{color:var(--red)}
 .actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px}
+.liveline{background:var(--bg);border-radius:10px;padding:10px 12px;margin:10px 0;font-size:15px}
+.liveline b{color:var(--amber)}
+.liveline.off{color:var(--muted)}
+.liveline.bad{color:var(--red)}
+.sub{margin-top:12px}
+.sub h3{font-size:14px;color:var(--muted);margin:0 0 8px;font-weight:600}
+.trow{display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:end;margin-bottom:8px}
+.iorow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;padding:8px 0;border-top:1px solid var(--line)}
+.iorow:first-of-type{border-top:0}
+.iorow .name{flex:1 1 140px;font-weight:600;padding-bottom:10px}
+.iorow label{flex:0 0 110px}
+.iorow label.check{flex:0 0 auto;padding-bottom:10px}
+.iorow .state{flex:0 0 60px;padding-bottom:10px;color:var(--muted)}
+.iorow .state.on{color:var(--green);font-weight:700}
+button.small{min-height:42px;padding:0 12px;font-weight:500}
+label.wide{grid-column:1/-1}
 </style>
 </head>
 <body>
@@ -133,7 +151,7 @@ function section(title, hint, ...body) {
   return el("section", {}, el("h2", { text: title }), hint ? el("p", { class: "hint", text: hint }) : null, ...body);
 }
 
-const PANES = [["live","Live"],["switches","Switch panel"],["indicators","Indicators"],
+const PANES = [["live","Live"],["io","Inputs & outputs"],["switches","Switch panel"],["indicators","Indicators"],
                ["gauges","Gauge limits"],["climate","Climate"],["settings","Settings"]];
 let currentPane = PANES.some(p => "#" + p[0] === location.hash) ? location.hash.slice(1) : "live";
 function showPane(id) {
@@ -148,6 +166,164 @@ function showPane(id) {
 $("#nav").append(...PANES.map(([id, name]) =>
   el("button", { type: "button", "data-pane": id, text: name, onclick: () => { showPane(id); window.scrollTo(0, 0); } })));
 showPane(currentPane);
+
+// ---------------------------------------------------------------- inputs & outputs
+const GAUGE_IN = [
+  { key: "oil",     name: "Oil pressure", unit: "psi" },
+  { key: "coolant", name: "Coolant temperature", unit: "°F" },
+  { key: "volts",   name: "Battery voltage", unit: "V" },
+  { key: "fuel",    name: "Fuel level", unit: "%" },
+];
+const PRESETS = {
+  oil: [
+    ["0.5-4.5 V sensor, 0-100 psi", { kind: "linear", mv1: 500, val1: 0, mv2: 4500, val2: 100, faultLow: 250, faultHigh: 4800 }],
+    ["0.5-4.5 V sensor, 0-150 psi", { kind: "linear", mv1: 500, val1: 0, mv2: 4500, val2: 150, faultLow: 250, faultHigh: 4800 }],
+    ["0.5-4.5 V sensor, 0-200 psi", { kind: "linear", mv1: 500, val1: 0, mv2: 4500, val2: 200, faultLow: 250, faultHigh: 4800 }],
+    ["VDO-style sender 10-184 ohm, 0-80 psi (100 ohm pull-up)", { kind: "resistive", pullup: 100, supply: 5000, table: [[10, 0], [184, 80]], faultLow: 0, faultHigh: 4900 }],
+  ],
+  coolant: [
+    ["VDO-style 120 °C sender (100 ohm pull-up)", { kind: "resistive", pullup: 100, supply: 5000,
+      table: [[23, 248], [38, 212], [51, 194], [70, 176], [134, 140], [291, 104]], faultLow: 0, faultHigh: 4900 }],
+  ],
+  volts: [
+    ["3:1 divider (20k + 10k), reads up to 30 V", { kind: "linear", mv1: 0, val1: 0, mv2: 5000, val2: 15, faultLow: 0, faultHigh: 0 }],
+    ["2:1 divider (10k + 10k), reads up to 20 V", { kind: "linear", mv1: 0, val1: 0, mv2: 5000, val2: 10, faultLow: 0, faultHigh: 0 }],
+  ],
+  fuel: [
+    ["240-33 ohm sender (US standard), 100 ohm pull-up", { kind: "resistive", pullup: 100, supply: 5000, table: [[33, 100], [240, 0]], faultLow: 0, faultHigh: 4900 }],
+    ["0-90 ohm sender (GM), 100 ohm pull-up", { kind: "resistive", pullup: 100, supply: 5000, table: [[0, 0], [90, 100]], faultLow: 0, faultHigh: 4900 }],
+    ["73-10 ohm sender (Ford), 100 ohm pull-up", { kind: "resistive", pullup: 100, supply: 5000, table: [[10, 100], [73, 0]], faultLow: 0, faultHigh: 4900 }],
+  ],
+};
+let lastStatus = null;
+
+// Same maths as the dash, so the preview follows unsaved edits.
+function convert(x, mv) {
+  if (mv == null) return { val: null };
+  if (x.faultLow > 0 && mv < x.faultLow) return { val: null, why: "below the fault limit (broken wire?)" };
+  if (x.faultHigh > 0 && mv > x.faultHigh) return { val: null, why: "above the fault limit (open circuit?)" };
+  if (x.kind === "linear") {
+    if (x.mv1 === x.mv2) return { val: null, why: "the two points need different mV" };
+    return { val: x.val1 + (mv - x.mv1) * (x.val2 - x.val1) / (x.mv2 - x.mv1) };
+  }
+  if (mv >= x.supply - 1) return { val: null, why: "open circuit" };
+  const ohm = x.pullup * mv / (x.supply - mv);
+  const t = x.table.filter(r => r[0] != null && r[1] != null && !isNaN(r[0]) && !isNaN(r[1])).sort((a, b) => a[0] - b[0]);
+  if (t.length < 2) return { val: null, ohm, why: "the table needs 2 or more rows" };
+  let val = t[t.length - 1][1];
+  if (ohm <= t[0][0]) val = t[0][1];
+  else for (let k = 1; k < t.length; k++) if (ohm <= t[k][0]) { val = t[k - 1][1] + (ohm - t[k - 1][0]) * (t[k][1] - t[k - 1][1]) / (t[k][0] - t[k - 1][0]); break; }
+  return { val, ohm };
+}
+
+function chSelect(text, obj, prefix) {
+  return el("label", {}, text, el("select", { onchange: e => { obj.ch = +e.target.value; markDirty(); updateLive(); } },
+    ...[1, 2, 3, 4, 5, 6, 7, 8].map(n => el("option", { value: n, selected: n === obj.ch, text: prefix + n }))));
+}
+function addrInput(obj) {
+  return el("label", {}, "Board address (0 = none)",
+    el("input", { type: "number", min: 0, max: 247, step: 1, value: obj.addr,
+                  oninput: e => { obj.addr = parseInt(e.target.value) || 0; markDirty(); updateLive(); } }));
+}
+function onum(text, obj, key, step) {
+  return el("label", {}, text, el("input", { type: "number", step: step || "any", value: obj[key],
+    oninput: e => { obj[key] = parseFloat(e.target.value); markDirty(); updateLive(); } }));
+}
+
+function gaugeInputSection(g, idx) {
+  const x = cfg.io.inputs[g.key];
+  const body = el("div");
+  const live = el("div", { class: "liveline", id: "live-" + g.key, text: "-" });
+  const draw = () => {
+    body.replaceChildren();
+    const liveMv = () => lastStatus?.io?.inputs?.[idx]?.mv;
+    const useLive = (fn) => el("button", { type: "button", class: "small", text: "Use reading now",
+      onclick: () => { const mv = liveMv(); if (mv == null) { msg("No reading from this channel yet", "err"); return; } fn(mv); draw(); markDirty(); updateLive(); } });
+    if (x.kind === "linear") {
+      body.append(el("div", { class: "sub" }, el("h3", { text: "Calibration: two points" }),
+        el("div", { class: "trow" }, onum("Point 1 (mV)", x, "mv1"), onum("= " + g.unit, x, "val1"), useLive(mv => x.mv1 = mv), el("span")),
+        el("div", { class: "trow" }, onum("Point 2 (mV)", x, "mv2"), onum("= " + g.unit, x, "val2"), useLive(mv => x.mv2 = mv), el("span"))));
+    } else {
+      const rows = el("div");
+      x.table.forEach((r, k) => rows.append(el("div", { class: "trow" },
+        el("label", {}, "Sender ohms", el("input", { type: "number", step: "any", value: r[0], oninput: e => { r[0] = parseFloat(e.target.value); markDirty(); updateLive(); } })),
+        el("label", {}, "= " + g.unit, el("input", { type: "number", step: "any", value: r[1], oninput: e => { r[1] = parseFloat(e.target.value); markDirty(); updateLive(); } })),
+        el("button", { type: "button", class: "small", text: "Use reading now", onclick: () => {
+          const c = convert(x, liveMv()); if (c.ohm == null) { msg("No ohms reading from this channel yet", "err"); return; }
+          r[0] = Math.round(c.ohm * 10) / 10; draw(); markDirty(); updateLive(); } }),
+        el("button", { type: "button", class: "small", text: "Remove", disabled: x.table.length <= 2,
+          onclick: () => { x.table.splice(k, 1); draw(); markDirty(); updateLive(); } }))));
+      body.append(el("div", { class: "grid sub" }, onum("Pull-up resistor (ohms)", x, "pullup"), onum("Pull-up supply (mV)", x, "supply", 1)),
+        el("div", { class: "sub" }, el("h3", { text: "Sender ohms to " + g.unit }), rows,
+          el("button", { type: "button", class: "small", text: "Add row", disabled: x.table.length >= 8,
+            onclick: () => { x.table.push([0, 0]); draw(); markDirty(); } })));
+    }
+    body.append(el("div", { class: "grid sub" },
+      onum("Fault if below (mV, 0 = off)", x, "faultLow", 1), onum("Fault if above (mV, 0 = off)", x, "faultHigh", 1)));
+  };
+  draw();
+  const presets = el("select", { onchange: e => {
+      const p = PRESETS[g.key][+e.target.value]; e.target.value = "";
+      if (!p) return;
+      Object.assign(x, JSON.parse(JSON.stringify(p[1])));
+      kind.value = x.kind; draw(); markDirty(); updateLive(); msg("Loaded preset: " + p[0]); } },
+    el("option", { value: "", text: "Load a preset..." }),
+    ...PRESETS[g.key].map((p, i) => el("option", { value: i, text: p[0] })));
+  const kind = el("select", { onchange: e => {
+      x.kind = e.target.value;
+      if (x.kind === "resistive" && (!x.table || x.table.length < 2)) x.table = [[0, 0], [100, 100]];
+      draw(); markDirty(); updateLive(); } },
+    el("option", { value: "linear", selected: x.kind === "linear", text: "Voltage / linear" }),
+    el("option", { value: "resistive", selected: x.kind === "resistive", text: "Resistive sender" }));
+  return section(g.name + " sensor", null,
+    el("div", { class: "grid" }, addrInput(x), chSelect("Analog channel", x, "AI"),
+      el("label", {}, "Sensor type", kind), el("label", {}, "Preset", presets)),
+    live, body);
+}
+
+function ioPane() {
+  const ind = el("div");
+  cfg.io.indicators.forEach((p, i) => ind.append(el("div", { class: "iorow" },
+    el("span", { class: "name", text: cfg.indicators[i].label }), addrInput(p), chSelect("Input", p, "DI"),
+    el("label", { class: "check" }, el("input", { type: "checkbox", checked: p.invert, onchange: e => { p.invert = e.target.checked; markDirty(); } }), "Invert"),
+    el("span", { class: "state", id: "ind-" + i, text: "-" }))));
+  const sw = el("div");
+  cfg.io.switches.forEach((p, i) => sw.append(el("div", { class: "iorow" },
+    el("span", { class: "name", text: cfg.switches[i].label }), addrInput(p), chSelect("Relay", p, "Relay ")))); 
+  return [
+    section("Data source", "Use the RS485 bus test on the dash (Settings) to see which board addresses are connected.",
+      el("label", { class: "check" }, el("input", { type: "checkbox", checked: cfg.io.demo,
+        onchange: e => { cfg.io.demo = e.target.checked; markDirty(); } }),
+        "Show demo data on the dash (turn off once your sensors are set up)"),
+      el("p", { class: "hint sub", text: "Real channels are read either way, so you can calibrate below while demo data is on. Relays are only switched when demo data is off." })),
+    ...GAUGE_IN.map(gaugeInputSection),
+    section("Indicator inputs", "Which digital input lights each indicator. 'Invert' for switches that connect to ground when on.", ind),
+    section("Switch outputs", "Which relay each switch tile drives.", sw),
+  ];
+}
+
+function updateLive() {
+  if (!cfg) return;
+  const io = lastStatus?.io;
+  GAUGE_IN.forEach((g, i) => {
+    const box = document.getElementById("live-" + g.key); if (!box) return;
+    const x = cfg.io.inputs[g.key];
+    if (!x.addr) { box.className = "liveline off"; box.textContent = "Not connected (board address 0). The gauge shows --- and raises no alarm."; return; }
+    const r = io?.inputs?.[i];
+    if (!r || r.mv == null) { box.className = "liveline bad"; box.textContent = "No reading from board " + x.addr + " channel AI" + x.ch + ". Saved yet? Board powered and at that address?"; return; }
+    const c = convert(x, r.mv);
+    box.className = "liveline";
+    box.replaceChildren("Reading now: " + r.mv + " mV" + (c.ohm != null ? " = " + c.ohm.toFixed(1) + " ohms" : "") + "  →  ",
+      c.val == null ? el("span", { style: "color:var(--red)", text: "fault: " + (c.why || "no value") })
+                    : el("b", { text: c.val.toFixed(g.unit === "V" ? 2 : 1) + " " + g.unit }));
+  });
+  (io?.ind || []).forEach((v, i) => {
+    const s = document.getElementById("ind-" + i); if (!s) return;
+    const p = cfg.io.indicators[i];
+    s.textContent = !p.addr ? "-" : v == null ? "no data" : (v ? "ON" : "off");
+    s.className = "state" + (v ? " on" : "");
+  });
+}
 
 function render() {
   const main = $("#main");
@@ -171,6 +347,7 @@ function render() {
       ...COLORS.map(c => el("option", { value: c, selected: c === s.color, text: c }))))));
 
   const panes = [
+    ["io", ioPane()],
     ["switches", [
       section("Switch panel", "Names of the 8 relay switches. 'Hold only' = on while your finger is on it (horn).", sw)]],
     ["indicators", [
@@ -213,6 +390,7 @@ function render() {
   ];
   panes.forEach(([id, secs]) => main.append(el("div", { class: "pane cfg", id: "pane-" + id }, ...secs)));
   showPane(currentPane);
+  updateLive();
 }
 
 async function loadConfig() {
@@ -255,6 +433,8 @@ async function poll() {
   polling = true;
   try {
     const s = await api("/api/status");
+    lastStatus = s;
+    updateLive();
     $("#ver").textContent = "v" + s.version;
     engineRunning = s.running && !s.sim;
     const eng = $("#eng");

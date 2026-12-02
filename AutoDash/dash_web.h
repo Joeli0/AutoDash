@@ -66,6 +66,7 @@ static bool web_apply(const Config& n) {
   if (!cfg_save(n)) return false;
   bool renamed = strcmp(n.deviceName, cfg.deviceName) != 0;
   cfg = n;
+  io_rebuild();                       // new channel assignments / demo setting
   dash_ui_applyConfig();
   if (dash_onDisplayResync) dash_onDisplayResync();
   if (renamed && !web_ap) web_startMdns();
@@ -140,6 +141,19 @@ static void web_hStatus() {
     put("fuel", web_data->fuelPct); put("cab", web_data->cabF);
   }
   if (web_ctl) doc["fan"] = web_ctl->fanOut;
+  JsonObject io = doc["io"].to<JsonObject>();
+  io["demo"] = cfg.demo;
+  io["ok"] = io_live.allOk;
+  io["busTest"] = bus_open;
+  JsonArray ins = io["inputs"].to<JsonArray>();
+  for (int i = 0; i < IN_COUNT; i++) {
+    JsonObject o = ins.add<JsonObject>();
+    auto put = [&](const char* k, float v, int dec) { if (isnan(v)) o[k] = nullptr; else o[k] = roundf(v * powf(10, dec)) / powf(10, dec); };
+    put("mv", io_live.mv[i], 0); put("ohm", io_live.ohm[i], 1); put("val", io_live.val[i], 2);
+    o["ok"] = io_live.ok[i];
+  }
+  JsonArray ind = io["ind"].to<JsonArray>();
+  for (int i = 0; i < 6; i++) { if (io_live.indOk[i]) ind.add(io_live.ind[i]); else ind.add(nullptr); }
   String out;
   serializeJson(doc, out);
   web_srv->send(200, "application/json", out);

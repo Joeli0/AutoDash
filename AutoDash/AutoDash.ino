@@ -28,9 +28,9 @@
 #include "dash_model.h"
 #include "dash_ui.h"
 #include "dash_settings.h"   // saved settings (FFat /config.json)
-#include "dash_web.h"        // web setup page
-#include "dash_bus.h"        // RS485 bus test (Settings > RS485 bus test)
-#include "dash_io_sim.h"     // fake sensor data for bench testing; swapped for the Modbus layer later
+#include "dash_bus.h"        // Modbus RTU + RS485 bus test (Settings > RS485 bus test)
+#include "dash_io_modbus.h"  // real inputs/outputs (or demo data) - set up in web setup
+#include "dash_web.h"        // web setup page     // fake sensor data for bench testing; swapped for the Modbus layer later
 
 using namespace esp_panel::drivers;
 using namespace esp_panel::board;
@@ -52,7 +52,7 @@ void outputsOff() {
   for (int i = 0; i < 8; i++) ctl.sw[i] = false;
   ctl.mode = MODE_OFF;
   ctl.fanOut = 0;
-  io_write(ctl);
+  io_allOff();
 }
 
 // ---------- display + touch start-up (from Waveshare's demo) ----------
@@ -118,6 +118,7 @@ void setup() {
   dash_webStart = dash_webStartNow;
   dash_webStop  = dash_webStopNow;
   dash_busOpen  = dash_busOpenNow;
+  dash_onBusClosed = io_rebuild;
   dash_web_attach(&data, &state, &ctl);
   dash_ui_setup(&ctl);
   io_setup();
@@ -143,5 +144,6 @@ void loop() {
   dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
   dash_web_loop();                        // web setup page, when it's on
   dash_bus_loop();                        // RS485 bus test, when it's open
+  io_service(ctl);                        // one Modbus exchange at a time, between screen updates
   delay(5);
 }

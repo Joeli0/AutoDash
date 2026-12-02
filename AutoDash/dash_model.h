@@ -16,6 +16,7 @@ struct DashData {
   float cabRh    = NAN;
   bool  ind[6]   = {};      // indicator inputs
   bool  ioOk     = false;   // true once the bus/devices are answering
+  bool  fitted[4] = { true, true, true, true };   // oil, coolant, volts, fuel: false = no sensor set up
 };
 
 // ---------- outputs (edited by the GUI, written by the IO layer) ----------
@@ -56,13 +57,13 @@ void dash_evaluate(const DashData& d, DashState& s) {
 
   s.ioOk = d.ioOk;
 
-  s.oil = !ok(d.oilPsi) ? L_FAULT : !s.running ? L_OFF
+  s.oil = !d.fitted[0] ? L_OFF : !ok(d.oilPsi) ? L_FAULT : !s.running ? L_OFF
         : d.oilPsi < cfg.oilAlarm ? L_ALARM : d.oilPsi < cfg.oilWarn ? L_WARN : L_OK;
-  s.coolant = !ok(d.coolantF) ? L_FAULT : d.coolantF >= cfg.tempAlarm ? L_ALARM
+  s.coolant = !d.fitted[1] ? L_OFF : !ok(d.coolantF) ? L_FAULT : d.coolantF >= cfg.tempAlarm ? L_ALARM
             : d.coolantF >= cfg.tempWarn ? L_WARN : d.coolantF < cfg.tempCold ? L_COLD : L_OK;
-  s.volts = !ok(d.volts) ? L_FAULT : d.volts < cfg.voltCrit ? L_ALARM
+  s.volts = !d.fitted[2] ? L_OFF : !ok(d.volts) ? L_FAULT : d.volts < cfg.voltCrit ? L_ALARM
           : (d.volts < cfg.voltLow || d.volts > cfg.voltHigh) ? L_WARN : L_OK;
-  s.fuel = !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= cfg.fuelCrit ? L_ALARM
+  s.fuel = !d.fitted[3] ? L_OFF : !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= cfg.fuelCrit ? L_ALARM
          : d.fuelPct <= cfg.fuelWarn ? L_WARN : L_OK;
 
   // banner, highest priority first
@@ -70,13 +71,14 @@ void dash_evaluate(const DashData& d, DashState& s) {
   else if (s.oil == L_ALARM)                    { s.bannerLvl = 2; s.banner = "LOW OIL PRESSURE"; }
   else if (s.coolant == L_ALARM)                { s.bannerLvl = 2; s.banner = "ENGINE OVERHEAT"; }
   else if (s.volts == L_ALARM)                  { s.bannerLvl = 2; s.banner = "LOW VOLTAGE"; }
+  else if (s.volts == L_FAULT)                  { s.bannerLvl = 1; s.banner = "CHECK VOLTAGE WIRE"; }
   else if (s.oil == L_FAULT)                    { s.bannerLvl = 1; s.banner = "CHECK OIL SENSOR"; }
   else if (s.coolant == L_FAULT)                { s.bannerLvl = 1; s.banner = "CHECK TEMP SENSOR"; }
   else if (s.fuel == L_FAULT)                   { s.bannerLvl = 1; s.banner = "CHECK FUEL SENDER"; }
   else if (s.coolant == L_WARN)                 { s.bannerLvl = 1; s.banner = "TEMP HIGH"; }
-  else if (s.fuel != L_OK)                      { s.bannerLvl = 1; s.banner = "LOW FUEL"; }
-  else if (s.running && d.volts < cfg.notCharging) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
-  else if (d.volts > cfg.voltHigh)                 { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
+  else if (s.fuel == L_WARN || s.fuel == L_ALARM) { s.bannerLvl = 1; s.banner = "LOW FUEL"; }
+  else if (s.running && ok(d.volts) && d.volts < cfg.notCharging) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
+  else if (ok(d.volts) && d.volts > cfg.voltHigh)                { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
   else                                          { s.bannerLvl = 0; s.banner = s.running ? "RUNNING" : "ENGINE OFF"; }
 }
 

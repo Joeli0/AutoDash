@@ -115,6 +115,7 @@ static volatile int    bus_reqDev = 0, bus_reqCh = 0;
 static bool            bus_open = false;
 static bool            bus_scanned = false;
 static unsigned long   bus_lastPoll = 0;
+void (*dash_onBusClosed)() = nullptr;                      // set by the sketch: give the bus back to the IO layer
 
 // ---------------------------------------------------------------- screen
 static struct {
@@ -280,7 +281,15 @@ static void busDoScan() {
       Serial.printf("[BUS] address %d: ai=%d di=%d relays=%d (rx %d tx %d)\n", a, d.ai, d.di, d.coils, bus_rx, bus_tx);
     }
   }
-  if (bus_devCount == 0) mb_open(43, 44);
+  if (bus_devCount == 0) mb_open(cfg.busSwap ? 44 : 43, cfg.busSwap ? 43 : 44);
+#ifndef DASH_HOST_TEST
+  else if ((bus_rx == 44) != cfg.busSwap) {               // remember which way round the data pins worked
+    Config n = cfg;
+    n.busSwap = bus_rx == 44;
+    if (cfg_save(n)) cfg = n;
+    Serial.printf("[BUS] data pins %s - saved\n", cfg.busSwap ? "swapped" : "normal");
+  }
+#endif
   bus_scanned = true;
 
   DASH_LOCK();
@@ -338,6 +347,7 @@ void dash_bus_loop() {
     bui.scr = nullptr;
     DASH_UNLOCK();
     bus_open = false;
+    if (dash_onBusClosed) dash_onBusClosed();
     return;
   }
   if (r == BUS_SCAN) { busDoScan(); bus_lastPoll = 0; }
