@@ -16,7 +16,7 @@
     Board: ESP32S3 Dev Module         USB CDC On Boot: Enabled
     Flash Size: 16MB (128Mb)          PSRAM: OPI PSRAM
     Partition Scheme: 16M Flash (3MB APP/9.9MB FATFS)
-  Libraries: lvgl 8.4.0 (same lv_conf.h as the dash), "GFX Library for Arduino" 1.5.5
+  Libraries: lvgl 8.4.0 (same lv_conf.h as the dash), "GFX Library for Arduino" 1.5.0 (newer versions need a newer ESP32 core than the dash uses)
 */
 #include <Arduino.h>
 #include <Wire.h>
@@ -55,7 +55,7 @@ Arduino_ESP32RGBPanel* rgbpanel = new Arduino_ESP32RGBPanel(
     4 /* B0 */, 41 /* B1 */, 5 /* B2 */, 40 /* B3 */, 6 /* B4 */,
     1 /* hsync_polarity */, 10 /* hsync_front_porch */, 8 /* hsync_pulse_width */, 50 /* hsync_back_porch */,
     1 /* vsync_polarity */, 10 /* vsync_front_porch */, 8 /* vsync_pulse_width */, 20 /* vsync_back_porch */,
-    0 /* pclk_active_neg */, 14000000 /* pixel clock */);
+    0 /* pclk_active_neg */, 12000000 /* pixel clock: kept low so Wi-Fi doesn't upset the picture */);
 Arduino_RGB_Display* gfx = new Arduino_RGB_Display(
     480, 480, rgbpanel, 0 /* rotation */, true /* auto_flush */,
     bus, GFX_NOT_DEFINED /* RST */, st7701_type5_init_operations, sizeof(st7701_type5_init_operations));
