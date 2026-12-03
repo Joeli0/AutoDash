@@ -85,6 +85,12 @@ void (*dash_onDisplayResync)() = nullptr; // set by the sketch: re-sync the RGB 
 bool (*dash_webStart)(String& info) = nullptr; // set by the sketch (dash_web.h)
 void (*dash_webStop)() = nullptr;
 void (*dash_busOpen)() = nullptr;        // set by the sketch (dash_bus.h)
+// climate knob link (dash_link.h) - set by the sketch
+bool (*dash_knobConnected)() = nullptr;
+bool (*dash_knobPairing)() = nullptr;
+int  (*dash_knobPairSecs)() = nullptr;
+void (*dash_knobPair)() = nullptr;
+void (*dash_knobForget)() = nullptr;
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -317,6 +323,54 @@ static void onFan(lv_event_t* e) {
 }
 static void onMode(lv_event_t* e) { ui.ctl->mode = (uint8_t)(intptr_t)lv_event_get_user_data(e); }
 
+// ---- climate knob popup
+static struct { lv_obj_t* btn; lv_obj_t* btnLbl; lv_obj_t* pop; lv_obj_t* status; lv_obj_t* pairBtn; lv_obj_t* forgetBtn; } kn;
+static void knobClose(lv_event_t* e) { if (kn.pop) { lv_obj_del(kn.pop); kn.pop = nullptr; } }
+static void knobPair(lv_event_t* e)  { if (dash_knobPair) dash_knobPair(); }
+static void knobForget(lv_event_t* e) { if (dash_knobForget) dash_knobForget(); }
+static void onKnobBtn(lv_event_t* e) {
+  if (kn.pop) return;
+  kn.pop = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(kn.pop, ui.W, ui.H);
+  lv_obj_set_style_bg_color(kn.pop, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(kn.pop, LV_OPA_70, 0);
+  lv_obj_set_style_border_width(kn.pop, 0, 0);
+  lv_obj_set_style_radius(kn.pop, 0, 0);
+  lv_obj_t* c = card(kn.pop);
+  lv_obj_set_size(c, S(560), LV_SIZE_CONTENT);
+  lv_obj_center(c);
+  lv_obj_set_style_pad_row(c, S(14), 0);
+  label(c, "Climate knob", F_L, C_TEXT);
+  kn.status = label(c, "", F_M, C_MUTED);
+  lv_obj_set_width(kn.status, lv_pct(100));
+  lv_label_set_long_mode(kn.status, LV_LABEL_LONG_WRAP);
+  lv_obj_t* r = row(c, S(12));
+  lv_obj_set_size(r, lv_pct(100), S(60));
+  kn.pairBtn = button(r, "Pair knob", F_M, 10, S(60), knobPair, NULL);   lv_obj_set_flex_grow(kn.pairBtn, 1);
+  kn.forgetBtn = button(r, "Forget knob", F_M, 10, S(60), knobForget, NULL); lv_obj_set_flex_grow(kn.forgetBtn, 1);
+  lv_obj_set_style_opa(kn.forgetBtn, LV_OPA_40, LV_STATE_DISABLED);
+  lv_obj_t* cl = button(r, "Close", F_M, 10, S(60), knobClose, NULL);      lv_obj_set_flex_grow(cl, 1);
+}
+// keep the knob button + popup text current (called from dash_ui_update)
+static void knobRefresh() {
+  bool linked = dash_knobConnected && dash_knobConnected();
+  bool pairing = dash_knobPairing && dash_knobPairing();
+  static int8_t lastLinked = -1;
+  if (kn.btn && lastLinked != (int8_t)linked) {
+    lastLinked = linked;
+    lv_obj_set_style_text_color(kn.btnLbl, C(linked ? C_GREEN : C_MUTED), 0);
+  }
+  if (!kn.pop) return;
+  char t[160];
+  if (pairing) snprintf(t, sizeof(t), "Pairing for %d s... Power up the knob now. It pairs by itself and shows \"Paired\".", dash_knobPairSecs ? dash_knobPairSecs() : 0);
+  else if (!cfg.knobPaired) snprintf(t, sizeof(t), "No knob paired. Tap Pair knob, then power up the knob.");
+  else if (linked) snprintf(t, sizeof(t), "Knob %02X:%02X:%02X:%02X:%02X:%02X is connected.", cfg.knobMac[0], cfg.knobMac[1], cfg.knobMac[2], cfg.knobMac[3], cfg.knobMac[4], cfg.knobMac[5]);
+  else snprintf(t, sizeof(t), "Knob paired but not connected (off, or out of range). This screen still controls the climate.");
+  setText(kn.status, t);
+  lv_obj_set_style_text_color(kn.status, C(pairing ? C_BLUE : linked ? C_GREEN : C_MUTED), 0);
+  if (pairing || !cfg.knobPaired) lv_obj_add_state(kn.forgetBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.forgetBtn, LV_STATE_DISABLED);
+}
+
 static lv_obj_t* captionRow(lv_obj_t* parent, const char* txt) {
   lv_obj_t* l = label(parent, txt, F_S, C_MUTED);
   lv_obj_set_style_text_letter_space(l, 1, 0);
@@ -390,6 +444,8 @@ static void buildClimate(lv_obj_t* p) {
     ui.modeBtn[i] = button(mr, names[i], F_M, 10, S(64), onMode, (void*)(intptr_t)i);
     lv_obj_set_flex_grow(ui.modeBtn[i], 1);
   }
+  kn.btn = button(mr, LV_SYMBOL_WIFI " Knob", F_M, S(130), S(64), onKnobBtn, NULL);
+  kn.btnLbl = lv_obj_get_child(kn.btn, 0);
 }
 
 // ===================== SWITCHES PAGE =====================
@@ -743,6 +799,7 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   DASH_LOCK();
   ui_running = s.running;
   bool flash = (millis() / 400) % 2;
+  knobRefresh();
 
   // top bar
   char buf[48];

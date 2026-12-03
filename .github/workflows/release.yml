@@ -11,6 +11,7 @@ on:
     branches: [main]
     paths:                  # every code change is test-built; a release is only
       - 'AutoDash/**'        # published when version.h has a new version number
+      - 'ClimateKnob/**'
       - 'config/**'
       - '.github/workflows/release.yml'
     tags: ['v*']
@@ -59,15 +60,22 @@ jobs:
           arduino-cli config add board_manager.additional_urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
           arduino-cli core update-index
           arduino-cli core install "esp32:esp32@${ESP32_CORE}"
-          arduino-cli lib install --no-deps "lvgl@8.4.0" "ESP32_Display_Panel@1.0.0" "ESP32_IO_Expander@1.0.1" "esp-lib-utils@0.1.2" "ArduinoJson@7.2.1"
+          arduino-cli lib install --no-deps "lvgl@8.4.0" "ESP32_Display_Panel@1.0.0" "ESP32_IO_Expander@1.0.1" "esp-lib-utils@0.1.2" "ArduinoJson@7.2.1" "GFX Library for Arduino@1.5.5"
           cp config/lv_conf.h "$HOME/Arduino/libraries/lv_conf.h"
 
       - name: Compile
         run: arduino-cli compile --fqbn "$FQBN" --output-dir build AutoDash
 
+      - name: Check the shared link file matches
+        run: cmp AutoDash/autodash_link.h ClimateKnob/autodash_link.h
+
+      - name: Compile climate knob
+        run: arduino-cli compile --fqbn "$FQBN" --output-dir build-knob ClimateKnob
+
       - name: Package
         run: |
           cp build/AutoDash.ino.bin firmware.bin
+          cp build-knob/ClimateKnob.ino.bin knob.bin
           echo "${{ steps.ver.outputs.version }}" > version.txt
           cat version.txt
           ls -l firmware.bin
@@ -78,6 +86,7 @@ jobs:
           name: firmware
           path: |
             firmware.bin
+            knob.bin
             version.txt
 
       - name: Publish release
@@ -90,4 +99,5 @@ jobs:
           make_latest: true
           files: |
             firmware.bin
+            knob.bin
             version.txt

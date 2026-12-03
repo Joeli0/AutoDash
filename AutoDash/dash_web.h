@@ -101,6 +101,7 @@ static void web_hDefaults() {
   if (web_locked()) { web_sendText(409, "The engine is running. Stop it to change settings."); return; }
   Config n;
   cfg_defaults(n);
+  n.knobPaired = cfg.knobPaired; memcpy(n.knobMac, cfg.knobMac, 6); n.knobKey = cfg.knobKey;   // keep the knob paired
   if (!web_apply(n)) { web_sendText(500, "Couldn't save to the dash's memory"); return; }
   web_sendConfig();
 }

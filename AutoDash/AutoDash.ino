@@ -30,7 +30,8 @@
 #include "dash_settings.h"   // saved settings (FFat /config.json)
 #include "dash_bus.h"        // Modbus RTU + RS485 bus test (Settings > RS485 bus test)
 #include "dash_io_modbus.h"  // real inputs/outputs (or demo data) - set up in web setup
-#include "dash_web.h"        // web setup page     // fake sensor data for bench testing; swapped for the Modbus layer later
+#include "dash_web.h"        // web setup page
+#include "dash_link.h"       // wireless climate knob (ESP-NOW)
 
 using namespace esp_panel::drivers;
 using namespace esp_panel::board;
@@ -119,9 +120,15 @@ void setup() {
   dash_webStop  = dash_webStopNow;
   dash_busOpen  = dash_busOpenNow;
   dash_onBusClosed = io_rebuild;
+  dash_knobConnected = link_knobConnected;
+  dash_knobPairing   = link_pairing;
+  dash_knobPairSecs  = link_pairSecondsLeft;
+  dash_knobPair      = link_startPairing;
+  dash_knobForget    = link_forgetKnob;
   dash_web_attach(&data, &state, &ctl);
   dash_ui_setup(&ctl);
   io_setup();
+  dash_link_setup();
 
   Serial.println("Auto Dash ready");
 }
@@ -145,5 +152,6 @@ void loop() {
   dash_web_loop();                        // web setup page, when it's on
   dash_bus_loop();                        // RS485 bus test, when it's open
   io_service(ctl);                        // one Modbus exchange at a time, between screen updates
+  dash_link_loop(ctl, data, state);       // climate knob: status out, commands in
   delay(5);
 }

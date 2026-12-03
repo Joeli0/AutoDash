@@ -70,6 +70,10 @@ struct Config {
   // system
   char  repo[64];
   char  deviceName[24];
+  // climate knob (wireless) - set by pairing, not by the web page
+  bool     knobPaired;
+  uint8_t  knobMac[6];
+  uint32_t knobKey;
 };
 
 Config cfg;
