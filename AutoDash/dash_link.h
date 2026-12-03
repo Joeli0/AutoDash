@@ -30,6 +30,26 @@ static char          link_knobVer[12] = "";
 static volatile bool link_ackNew = false;
 static LinkUpdAck    link_ack;
 
+// The pairing lives in its own little store (not the web settings file), so restores,
+// "reset to defaults" and firmware updates never unpair the knob.
+#include <Preferences.h>
+static void link_loadPairing() {
+  Preferences p;
+  p.begin("knoblink", true);
+  cfg.knobPaired = p.getBool("paired", false);
+  if (p.getBytes("mac", cfg.knobMac, 6) != 6) cfg.knobPaired = false;
+  cfg.knobKey = p.getUInt("key", 0);
+  p.end();
+}
+static void link_savePairing() {
+  Preferences p;
+  p.begin("knoblink", false);
+  p.putBool("paired", cfg.knobPaired);
+  p.putBytes("mac", cfg.knobMac, 6);
+  p.putUInt("key", cfg.knobKey);
+  p.end();
+}
+
 static bool link_isPairedMac(const uint8_t* mac) {
   return cfg.knobPaired && memcmp(mac, cfg.knobMac, 6) == 0;
 }
@@ -86,7 +106,7 @@ static void link_start() {
   Serial.printf("[LINK] ready on channel %d, knob %s\n", WiFi.channel(), cfg.knobPaired ? "paired" : "not paired");
 }
 
-void dash_link_setup() { link_start(); }
+void dash_link_setup() { link_loadPairing(); link_start(); }
 
 // ---------------------------------------------------------------- for the screen
 bool link_knobConnected() { return cfg.knobPaired && link_lastRx && millis() - link_lastRx < 6000UL; }
@@ -94,10 +114,10 @@ bool link_pairing() { return millis() < link_pairUntil; }
 int  link_pairSecondsLeft() { return link_pairing() ? (link_pairUntil - millis() + 999) / 1000 : 0; }
 void link_startPairing() { link_pairUntil = millis() + 60000UL; Serial.println("[LINK] pairing open for 60 s"); }
 void link_forgetKnob() {
-  Config n = cfg;
-  n.knobPaired = false; memset(n.knobMac, 0, 6); n.knobKey = 0;
-  if (cfg_save(n)) cfg = n;
+  cfg.knobPaired = false; memset(cfg.knobMac, 0, 6); cfg.knobKey = 0;
+  link_savePairing();
   link_lastRx = 0;
+  link_knobVer[0] = 0;
   Serial.println("[LINK] knob forgotten");
 }
 
@@ -260,8 +280,9 @@ void dash_link_loop(DashControls& c, const DashData& d, const DashState& s) {
     link_pairNew = false;
     Config n = cfg;
     n.knobPaired = true; memcpy(n.knobMac, link_pairMac, 6); n.knobKey = link_pairKey;
-    if (cfg_save(n)) {
+    {
       cfg = n;
+      link_savePairing();
       link_addPeer(cfg.knobMac);
       LinkHdr ack;
       link_hdr(ack, LK_PAIR_ACK, link_seq++, cfg.knobKey);
