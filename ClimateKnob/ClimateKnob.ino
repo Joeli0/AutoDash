@@ -35,7 +35,7 @@
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.2.0"
+#define KNOB_VERSION "0.2.1"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -354,6 +354,8 @@ void setup() {
   id.read_cb = lv_touch;
   lv_indev_drv_register(&id);
   kui_setup(onModeTap);
+  view.message = "Climate knob\nv" KNOB_VERSION;        // shown for a moment at power-up
+  editUntil = millis() + 2500;
 
   // pairing memory
   prefs.begin("knob", false);
