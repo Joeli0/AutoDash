@@ -91,6 +91,10 @@ bool (*dash_knobPairing)() = nullptr;
 int  (*dash_knobPairSecs)() = nullptr;
 void (*dash_knobPair)() = nullptr;
 void (*dash_knobForget)() = nullptr;
+const char* (*dash_knobVersion)() = nullptr;
+void (*dash_knobUpdate)(bool force) = nullptr;
+bool (*dash_knobUpdating)() = nullptr;
+const char* (*dash_knobUpdateMsg)(int& pct) = nullptr;
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -324,10 +328,15 @@ static void onFan(lv_event_t* e) {
 static void onMode(lv_event_t* e) { ui.ctl->mode = (uint8_t)(intptr_t)lv_event_get_user_data(e); }
 
 // ---- climate knob popup
-static struct { lv_obj_t* btn; lv_obj_t* btnLbl; lv_obj_t* pop; lv_obj_t* status; lv_obj_t* pairBtn; lv_obj_t* forgetBtn; } kn;
+static struct { lv_obj_t* btn; lv_obj_t* btnLbl; lv_obj_t* pop; lv_obj_t* status; lv_obj_t* pairBtn; lv_obj_t* forgetBtn;
+                lv_obj_t* updBtn; lv_obj_t* updLbl; lv_obj_t* bar; } kn;
 static void knobClose(lv_event_t* e) { if (kn.pop) { lv_obj_del(kn.pop); kn.pop = nullptr; } }
 static void knobPair(lv_event_t* e)  { if (dash_knobPair) dash_knobPair(); }
 static void knobForget(lv_event_t* e) { if (dash_knobForget) dash_knobForget(); }
+static void knobUpdate(lv_event_t* e) {
+  if (ui_running && !dash_simulation) { setText(kn.updLbl, "Stop the engine to update the knob."); return; }
+  if (dash_knobUpdate) dash_knobUpdate(false);
+}
 static void onKnobBtn(lv_event_t* e) {
   if (kn.pop) return;
   kn.pop = lv_obj_create(lv_layer_top());
@@ -349,7 +358,22 @@ static void onKnobBtn(lv_event_t* e) {
   kn.pairBtn = button(r, "Pair knob", F_M, 10, S(60), knobPair, NULL);   lv_obj_set_flex_grow(kn.pairBtn, 1);
   kn.forgetBtn = button(r, "Forget knob", F_M, 10, S(60), knobForget, NULL); lv_obj_set_flex_grow(kn.forgetBtn, 1);
   lv_obj_set_style_opa(kn.forgetBtn, LV_OPA_40, LV_STATE_DISABLED);
+  lv_obj_set_style_opa(kn.pairBtn, LV_OPA_40, LV_STATE_DISABLED);
   lv_obj_t* cl = button(r, "Close", F_M, 10, S(60), knobClose, NULL);      lv_obj_set_flex_grow(cl, 1);
+  // firmware update
+  lv_obj_t* u = row(c, S(12));
+  lv_obj_set_size(u, lv_pct(100), S(60));
+  kn.updBtn = button(u, LV_SYMBOL_DOWNLOAD " Update knob", F_M, S(240), S(60), knobUpdate, NULL);
+  lv_obj_set_style_opa(kn.updBtn, LV_OPA_40, LV_STATE_DISABLED);
+  kn.updLbl = label(u, "", F_S, C_MUTED);
+  lv_obj_set_flex_grow(kn.updLbl, 1);
+  lv_label_set_long_mode(kn.updLbl, LV_LABEL_LONG_WRAP);
+  kn.bar = lv_bar_create(c);
+  lv_obj_set_size(kn.bar, lv_pct(100), S(12));
+  lv_obj_set_style_bg_color(kn.bar, C(C_TRACK), 0);
+  lv_obj_set_style_bg_opa(kn.bar, LV_OPA_COVER, 0);
+  lv_obj_set_style_bg_color(kn.bar, C(C_BLUE), LV_PART_INDICATOR);
+  lv_obj_add_flag(kn.bar, LV_OBJ_FLAG_HIDDEN);
 }
 // keep the knob button + popup text current (called from dash_ui_update)
 static void knobRefresh() {
@@ -368,7 +392,24 @@ static void knobRefresh() {
   else snprintf(t, sizeof(t), "Knob paired but not connected (off, or out of range). This screen still controls the climate.");
   setText(kn.status, t);
   lv_obj_set_style_text_color(kn.status, C(pairing ? C_BLUE : linked ? C_GREEN : C_MUTED), 0);
-  if (pairing || !cfg.knobPaired) lv_obj_add_state(kn.forgetBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.forgetBtn, LV_STATE_DISABLED);
+  bool updating = dash_knobUpdating && dash_knobUpdating();
+  if (pairing || !cfg.knobPaired || updating) lv_obj_add_state(kn.forgetBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.forgetBtn, LV_STATE_DISABLED);
+  if (updating) lv_obj_add_state(kn.pairBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.pairBtn, LV_STATE_DISABLED);
+  // update row
+  int pct = 0;
+  const char* um = dash_knobUpdateMsg ? dash_knobUpdateMsg(pct) : "";
+  const char* kv = dash_knobVersion ? dash_knobVersion() : "";
+  char u[128];
+  if (um && um[0]) snprintf(u, sizeof(u), "%s", um);
+  else if (linked && kv[0]) snprintf(u, sizeof(u), "Knob firmware v%s", kv);
+  else if (linked) snprintf(u, sizeof(u), "Knob firmware: older than 0.2 (update it once over USB)");
+  else snprintf(u, sizeof(u), "Turn the knob on to update it.");
+  setText(kn.updLbl, u);
+  bool failed = um && strstr(um, "failed");
+  lv_obj_set_style_text_color(kn.updLbl, C(failed ? C_RED : updating ? C_BLUE : C_MUTED), 0);
+  if (updating || !linked || !kv[0]) lv_obj_add_state(kn.updBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.updBtn, LV_STATE_DISABLED);
+  if (updating) { lv_obj_clear_flag(kn.bar, LV_OBJ_FLAG_HIDDEN); lv_bar_set_value(kn.bar, pct, LV_ANIM_OFF); }
+  else lv_obj_add_flag(kn.bar, LV_OBJ_FLAG_HIDDEN);
 }
 
 static lv_obj_t* captionRow(lv_obj_t* parent, const char* txt) {

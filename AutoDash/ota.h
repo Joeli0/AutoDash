@@ -18,6 +18,8 @@
 #include <HTTPUpdate.h>
 #include <Preferences.h>
 #include "esp_ota_ops.h"
+#include <FS.h>
+#include <MD5Builder.h>
 #include "version.h"          // #define FW_VERSION "x.y.z" (CI stamps this)
 
 // ===================== WHERE RELEASES LIVE =====================
@@ -207,6 +209,75 @@ bool ota_install(void (*progress)(int pct)) {
   if (r == HTTP_UPDATE_OK) return true;
   ota_lastError = httpUpdate.getLastErrorString();
   return false;
+}
+
+// ===================== OTHER RELEASE FILES (climate knob) =====================
+// GitHub answers ".../releases/latest/download/<name>" with a redirect to its file
+// server; follow it once, then hand the open connection to `use`.
+static int ota_openReleaseFile(const char* name, OtaClient& client, HTTPClient& http) {
+  HTTPClient first;
+  const char* keys[] = { "Location" };
+  first.collectHeaders(keys, 1);
+  first.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  if (!first.begin(client, ota_base() + name)) { ota_lastError = "Bad update URL"; return -1; }
+  int code = first.GET();
+  String url = (code >= 301 && code <= 308) ? first.header("Location") : "";
+  first.end();
+  if (!url.length()) {
+    if (code < 0) { char err[96] = ""; client.lastError(err, sizeof(err)); ota_lastError = String("Can't reach GitHub: ") + (err[0] ? err : HTTPClient::errorToString(code).c_str()); }
+    else ota_lastError = code == 404 ? String(name) + " isn't in the latest release" : "GitHub said " + String(code);
+    return -1;
+  }
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  http.begin(client, url);
+  code = http.GET();
+  if (code != 200) { ota_lastError = "Download failed (" + String(code) + ")"; http.end(); return -1; }
+  return http.getSize();
+}
+
+// Small text file from the latest release (e.g. knob_version.txt).
+bool ota_getReleaseText(const char* name, String& out) {
+  OtaClient client; ota_setupClient(client);
+  HTTPClient http;
+  if (ota_openReleaseFile(name, client, http) < 0) return false;
+  out = http.getString();
+  out.trim();
+  http.end();
+  return true;
+}
+
+// Download a release file into the FAT partition, working out its MD5 on the way.
+// Returns the size, or -1 (ota_lastError says why).
+long ota_downloadToFile(const char* name, fs::FS& fs, const char* path, String& md5, void (*progress)(int pct)) {
+  ota_lastError = "";
+  OtaClient client; ota_setupClient(client);
+  HTTPClient http;
+  long total = ota_openReleaseFile(name, client, http);
+  if (total <= 0) { if (total == 0) ota_lastError = "Empty file"; http.end(); return -1; }
+  File f = fs.open(path, "w");
+  if (!f) { ota_lastError = "Can't write to the dash's storage"; http.end(); return -1; }
+  MD5Builder m; m.begin();
+  NetworkClient* s = http.getStreamPtr();
+  uint8_t buf[1024];
+  long got = 0;
+  unsigned long last = millis();
+  while (got < total && millis() - last < 15000) {
+    size_t avail = s->available();
+    if (!avail) { if (!http.connected()) break; delay(2); continue; }
+    int n = s->readBytes(buf, min(avail, sizeof(buf)));
+    if (n <= 0) continue;
+    if (f.write(buf, n) != (size_t)n) { ota_lastError = "Storage full"; break; }
+    m.add(buf, n);
+    got += n;
+    last = millis();
+    if (progress) progress((int)(100LL * got / total));
+  }
+  f.close();
+  http.end();
+  if (got != total) { if (!ota_lastError.length() || ota_lastError.startsWith("Download")) ota_lastError = "Download cut off"; return -1; }
+  m.calculate();
+  md5 = m.toString();
+  return total;
 }
 
 // ===================== ROLLBACK =====================

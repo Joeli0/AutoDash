@@ -125,6 +125,10 @@ void setup() {
   dash_knobPairSecs  = link_pairSecondsLeft;
   dash_knobPair      = link_startPairing;
   dash_knobForget    = link_forgetKnob;
+  dash_knobVersion   = link_knobVersion;
+  dash_knobUpdate    = link_startKnobUpdate;
+  dash_knobUpdating  = link_knobUpdating;
+  dash_knobUpdateMsg = link_knobUpdateMsg;
   dash_web_attach(&data, &state, &ctl);
   dash_ui_setup(&ctl);
   io_setup();

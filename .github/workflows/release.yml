@@ -76,6 +76,9 @@ jobs:
         run: |
           cp build/AutoDash.ino.bin firmware.bin
           cp build-knob/ClimateKnob.ino.bin knob.bin
+          sed -n 's/^#define KNOB_VERSION *"\([0-9.]*\)".*/\1/p' ClimateKnob/ClimateKnob.ino > knob_version.txt
+          echo "knob $(cat knob_version.txt)"
+          test -s knob_version.txt
           echo "${{ steps.ver.outputs.version }}" > version.txt
           cat version.txt
           ls -l firmware.bin
@@ -87,6 +90,7 @@ jobs:
           path: |
             firmware.bin
             knob.bin
+            knob_version.txt
             version.txt
 
       - name: Publish release
@@ -100,4 +104,5 @@ jobs:
           files: |
             firmware.bin
             knob.bin
+            knob_version.txt
             version.txt

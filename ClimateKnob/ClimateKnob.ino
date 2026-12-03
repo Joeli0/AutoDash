@@ -7,6 +7,8 @@
    - Press the knob: switch between set temperature and blower
    - Tap a mode button: Off / Manual / Auto / Defrost
    - Hold the knob 5 s: forget pairing
+  Updates: once this version is on the knob, later versions are installed from the
+  dash (Climate > Knob > Update knob) - no USB needed.
   The dash stays in charge - if this knob is off or out of range, the dash screen
   works exactly as before.
 
@@ -27,12 +29,13 @@
 #include <esp_lcd_panel_rgb.h>
 #include <esp_lcd_panel_ops.h>
 #include <Preferences.h>
+#include <Update.h>
 #include <lvgl.h>
 #include <Arduino_GFX_Library.h>
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.1.2"
+#define KNOB_VERSION "0.2.0"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -154,6 +157,11 @@ static uint8_t       candMac[6];
 static volatile bool pairAck = false;
 static uint8_t       channel = LINK_CHANNEL;
 static unsigned long hopAt = 0;
+
+// firmware update from the dash (pieces arrive in the radio task, get written in loop())
+static volatile bool updBeginNew = false, updDataNew = false, updEndNew = false;
+static LinkUpdBegin  updBeginBuf;
+static LinkUpdData   updDataBuf;
 static uint16_t      seq = 0;
 
 static void addPeer(const uint8_t* mac) {
@@ -176,6 +184,15 @@ static void onRecv(const esp_now_recv_info_t* info, const uint8_t* d, int len) {
       memcpy(candMac, info->src_addr, 6);
       pairCandidate = true;
     }
+  } else if (link_ok(d, len, LK_UPD_DATA, sizeof(LinkUpdData))) {
+    if (!paired || memcmp(info->src_addr, dashMac, 6) || ((const LinkHdr*)d)->key != myKey) return;
+    if (!updDataNew) { memcpy(&updDataBuf, d, sizeof(updDataBuf)); updDataNew = true; }   // busy: dash resends
+  } else if (link_ok(d, len, LK_UPD_BEGIN, sizeof(LinkUpdBegin))) {
+    if (!paired || memcmp(info->src_addr, dashMac, 6) || ((const LinkHdr*)d)->key != myKey) return;
+    if (!updBeginNew) { memcpy(&updBeginBuf, d, sizeof(updBeginBuf)); updBeginNew = true; }
+  } else if (link_ok(d, len, LK_UPD_END, sizeof(LinkHdr))) {
+    if (!paired || memcmp(info->src_addr, dashMac, 6) || ((const LinkHdr*)d)->key != myKey) return;
+    updEndNew = true;
   } else if (link_ok(d, len, LK_PAIR_ACK, sizeof(LinkHdr))) {
     if (!paired && memcmp(info->src_addr, candMac, 6) == 0 && ((const LinkHdr*)d)->key == myKey) pairAck = true;
   }
@@ -188,6 +205,93 @@ static void sendCmd(uint8_t what, int value) {
   c.what = what;
   c.value = value;
   esp_now_send(dashMac, (uint8_t*)&c, sizeof(c));
+}
+
+static void sendInfo() {
+  if (!paired || !KNOB_RADIO) return;
+  LinkInfo in = {};
+  link_hdr(in.h, LK_INFO, seq++, myKey);
+  strncpy(in.version, KNOB_VERSION, sizeof(in.version) - 1);
+  esp_now_send(dashMac, (uint8_t*)&in, sizeof(in));
+}
+
+// ---- firmware update
+static bool     upd_on = false;
+static uint32_t upd_size = 0, upd_next = 0;
+static unsigned long upd_at = 0;
+static char     upd_ver[12] = "";
+
+static void updAck(uint8_t status, const char* msg = "") {
+  LinkUpdAck a = {};
+  link_hdr(a.h, LK_UPD_ACK, seq++, myKey);
+  a.next = upd_next;
+  a.status = status;
+  strncpy(a.msg, msg, sizeof(a.msg) - 1);
+  esp_now_send(dashMac, (uint8_t*)&a, sizeof(a));
+}
+
+// Returns true while an update is running (the screen shows progress instead of controls).
+static bool updService(KnobView& view) {
+  unsigned long now = millis();
+  if (updBeginNew) {
+    LinkUpdBegin b = updBeginBuf;
+    updBeginNew = false;
+    if (!upd_on || b.size != upd_size) {                 // new update (a repeat BEGIN just gets re-acked)
+      if (upd_on) Update.abort();
+      upd_on = false;
+      if (!Update.begin(b.size)) { updAck(LU_FAIL, "no room for it on the knob"); return false; }
+      b.md5[32] = 0;
+      Update.setMD5(b.md5);
+      upd_on = true; upd_size = b.size; upd_next = 0;
+      memcpy(upd_ver, b.version, sizeof(upd_ver)); upd_ver[sizeof(upd_ver) - 1] = 0;
+      Serial.printf("[KNOB] update to v%s starting, %u bytes\n", upd_ver, (unsigned)upd_size);
+    }
+    upd_at = now;
+    updAck(LU_OK);
+  }
+  if (updDataNew) {
+    LinkUpdData d = updDataBuf;
+    updDataNew = false;
+    if (!upd_on) { updAck(LU_FAIL, "update not started"); return false; }
+    if (d.offset == upd_next && d.len <= LINK_UPD_CHUNK && upd_next + d.len <= upd_size) {
+      if (Update.write(d.data, d.len) != d.len) {
+        updAck(LU_FAIL, Update.errorString());
+        Update.abort(); upd_on = false;
+        return false;
+      }
+      upd_next += d.len;
+    }
+    upd_at = now;
+    updAck(LU_OK);                                         // tells the dash which piece is next
+  }
+  if (updEndNew) {
+    updEndNew = false;
+    if (upd_on && upd_next == upd_size) {
+      if (Update.end(true)) {                              // MD5 checked here
+        Serial.println("[KNOB] update OK - restarting");
+        for (int i = 0; i < 3; i++) { updAck(LU_DONE); delay(40); }
+        view.message = "Updated - restarting";
+        kui_update(view); lv_timer_handler();
+        delay(500);
+        ESP.restart();
+      }
+      updAck(LU_FAIL, Update.errorString());
+      Serial.printf("[KNOB] update failed: %s\n", Update.errorString());
+      upd_on = false;
+    } else if (!upd_on) updAck(LU_FAIL, "update not started");
+    else updAck(LU_OK);                                    // not finished yet: dash keeps sending
+  }
+  if (upd_on && now - upd_at > 20000) {                    // dash went quiet: keep the old firmware
+    Update.abort();
+    upd_on = false;
+    Serial.println("[KNOB] update abandoned (dash went quiet)");
+  }
+  if (upd_on) {
+    static char m[48];
+    snprintf(m, sizeof(m), "Updating to v%s\n%d%%", upd_ver, (int)(100LL * upd_next / (upd_size ? upd_size : 1)));
+    view.message = m;
+  }
+  return upd_on;
 }
 
 static void forgetPairing() {
@@ -360,10 +464,16 @@ void loop() {
     lastSend = now;
   }
   static unsigned long pingAt = 0;
-  if (paired && now - pingAt > 2000) { pingAt = now; sendCmd(LC_PING, 0); }
+  if (paired && now - pingAt > 2000) { pingAt = now; sendCmd(LC_PING, 0); sendInfo(); }
+
+  // ---- firmware update from the dash
+  static bool wasUpdating = false;
+  bool updating = updService(view);
+  if (wasUpdating && !updating) view.message = nullptr;
+  wasUpdating = updating;
 
   // ---- what to show
-  if (view.message && now > editUntil) view.message = nullptr;
+  if (view.message && now > editUntil && !updating) view.message = nullptr;
   view.paired = paired;
   view.linked = linked();
   if (view.linked && now > editUntil) {            // dash values, unless we just changed something

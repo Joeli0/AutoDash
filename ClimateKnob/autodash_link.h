@@ -23,7 +23,10 @@
 #define LINK_CHANNEL  1
 #define LINK_LOST_MS  2500            // no STATUS for this long = link lost
 
-enum LinkType : uint8_t { LK_STATUS = 1, LK_CMD = 2, LK_PAIR_REQ = 3, LK_PAIR_ACK = 4 };
+enum LinkType : uint8_t { LK_STATUS = 1, LK_CMD = 2, LK_PAIR_REQ = 3, LK_PAIR_ACK = 4,
+                          LK_INFO = 5,                                   // knob -> dash: its version
+                          LK_UPD_BEGIN = 6, LK_UPD_DATA = 7, LK_UPD_END = 8,   // dash -> knob: new firmware
+                          LK_UPD_ACK = 9 };                              // knob -> dash: how far it got
 
 // STATUS flags
 #define LK_F_PAIRING   0x01           // dash is accepting a new knob right now
@@ -67,6 +70,38 @@ struct __attribute__((packed)) LinkCmd {
 struct __attribute__((packed)) LinkPair {
   LinkHdr  h;                         // key = the knob's new random key
   char     name[16];
+};
+
+// ---- knob firmware update (dash sends, knob acknowledges every piece)
+//  BEGIN (size, md5) -> ACK next=0 ; DATA pieces, each ACKed with the next offset wanted ;
+//  END -> ACK status DONE (knob restarts into the new firmware) or FAIL (keeps the old one)
+#define LINK_UPD_CHUNK 200
+enum LinkUpdStatus : uint8_t { LU_OK = 0, LU_DONE = 1, LU_FAIL = 2 };
+
+struct __attribute__((packed)) LinkInfo {
+  LinkHdr  h;
+  char     version[12];               // knob firmware version, e.g. "0.2.0"
+};
+
+struct __attribute__((packed)) LinkUpdBegin {
+  LinkHdr  h;
+  uint32_t size;
+  char     md5[33];                   // hex MD5 of the whole file
+  char     version[12];
+};
+
+struct __attribute__((packed)) LinkUpdData {
+  LinkHdr  h;
+  uint32_t offset;
+  uint8_t  len;
+  uint8_t  data[LINK_UPD_CHUNK];
+};
+
+struct __attribute__((packed)) LinkUpdAck {
+  LinkHdr  h;
+  uint32_t next;                      // next byte the knob wants
+  uint8_t  status;                    // LinkUpdStatus
+  char     msg[32];
 };
 
 static inline void link_hdr(LinkHdr& h, uint8_t type, uint16_t seq, uint32_t key) {
