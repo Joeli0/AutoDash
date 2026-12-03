@@ -136,6 +136,13 @@ void setup() {
   dash_ui_setup(&ctl);
   io_setup();
   dash_link_setup();
+  link_printCrumb();
+  {
+    const char* why[] = { "unknown", "power on", "external pin", "software restart", "crash (panic)", "interrupt watchdog",
+                          "task watchdog", "other watchdog", "deep sleep", "brownout (power dip)", "SDIO" };
+    int r = (int)esp_reset_reason();
+    Serial.printf("[BOOT] reset reason: %s\n", r >= 0 && r <= 10 ? why[r] : "?");
+  }
 
   Serial.println("Auto Dash ready");
 }

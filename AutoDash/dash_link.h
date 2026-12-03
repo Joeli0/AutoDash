@@ -137,6 +137,20 @@ static int           ku_tries = 0;
 static bool          ku_force = false;
 #define KNOB_FILE "/knob.bin"
 
+// Breadcrumb that survives a crash/restart (not a power cut), printed at the next boot.
+RTC_NOINIT_ATTR static char ku_crumb[48];
+RTC_NOINIT_ATTR static uint32_t ku_crumbMagic;
+static void ku_mark(const char* step) {
+  strncpy(ku_crumb, step, sizeof(ku_crumb) - 1); ku_crumb[sizeof(ku_crumb) - 1] = 0;
+  ku_crumbMagic = 0xC0FFEE42;
+  Serial.printf("[KNOB-UPD] %s\n", step);
+  Serial.flush();
+}
+void link_printCrumb() {
+  if (ku_crumbMagic == 0xC0FFEE42 && ku_crumb[0]) Serial.printf("[BOOT] restarted during knob update, last step: %s\n", ku_crumb);
+  ku_crumbMagic = 0;
+}
+
 const char* link_knobVersion() { return link_knobVer; }
 bool link_knobUpdating() { return ku_state != KU_IDLE && ku_state != KU_DONE && ku_state != KU_FAIL; }
 const char* link_knobUpdateMsg(int& pct) { pct = ku_pct; return ku_msg; }
@@ -149,6 +163,7 @@ void link_startKnobUpdate(bool force) {
 }
 
 static void ku_fail(const char* why) {
+  ku_crumbMagic = 0;
   if (ku_file) ku_file.close();
   ku_state = KU_FAIL;
   snprintf(ku_msg, sizeof(ku_msg), "Knob update failed: %s", why);
@@ -178,7 +193,11 @@ static void ku_sendChunk() {
   ku_txAt = millis();
 }
 
-static void ku_progress(int pct) { ku_pct = pct / 2; }      // download = first half of the bar
+static void ku_progress(int pct) {
+  ku_pct = pct / 2;                                         // download = first half of the bar
+  static int lastTen = -1;
+  if (pct / 10 != lastTen) { lastTen = pct / 10; char t[40]; snprintf(t, sizeof(t), "downloading %d%%", pct); ku_mark(t); }
+}
 
 // Called from dash_link_loop. The download step blocks for a few seconds (engine is off).
 static void ku_step(const DashState& s) {
@@ -187,8 +206,10 @@ static void ku_step(const DashState& s) {
     if (s.running && !dash_simulation) { ku_fail("stop the engine first"); return; }
     if (!cfg.knobPaired) { ku_fail("no knob paired"); return; }
     if (dash_onUpdateStart) dash_onUpdateStart();
+    ku_mark("connecting to Wi-Fi");
     bool ok = ota_wifiConnect();
     if (ok) {
+      ku_mark("reading knob_version.txt");
       ok = ota_getReleaseText("knob_version.txt", ku_ver);
       if (ok && !ku_force && link_knobVer[0] && ku_ver == link_knobVer) {
         ota_wifiOff();
@@ -204,6 +225,7 @@ static void ku_step(const DashState& s) {
       }
     }
     String err = ota_lastError;
+    ku_mark(ok ? "download done, Wi-Fi off" : "download failed, Wi-Fi off");
     ota_wifiOff();
     if (dash_onDisplayResync) dash_onDisplayResync();
     link_start();                                     // back on the knob's channel
@@ -211,6 +233,7 @@ static void ku_step(const DashState& s) {
     ku_file = FFat.open(KNOB_FILE, "r");
     if (!ku_file || ku_file.size() != ku_size) { ku_fail("downloaded file is missing"); return; }
     ku_state = KU_BEGIN;
+    ku_mark("sending to knob");
     ku_sent = 0; ku_tries = 0; ku_since = now;
     link_ackNew = false;
     snprintf(ku_msg, sizeof(ku_msg), "Waiting for the knob...");
@@ -231,6 +254,7 @@ static void ku_step(const DashState& s) {
       snprintf(ku_msg, sizeof(ku_msg), "Knob updated to v%s. It's restarting.", ku_ver.c_str());
       link_knobVer[0] = 0;
       Serial.printf("[KNOB-UPD] done\n");
+      ku_crumbMagic = 0;
       return;
     }
     if (ku_state == KU_BEGIN || ku_state == KU_SEND) {
