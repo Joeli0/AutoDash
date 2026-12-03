@@ -182,7 +182,7 @@ static void onRecv(const esp_now_recv_info_t* info, const uint8_t* d, int len) {
 }
 
 static void sendCmd(uint8_t what, int value) {
-  if (!paired) return;
+  if (!paired || !KNOB_RADIO) return;
   LinkCmd c;
   link_hdr(c.h, LK_CMD, seq++, myKey);
   c.what = what;
@@ -282,7 +282,7 @@ void loop() {
   lastTick = now;
 
   // ---- pairing
-  if (!paired && pairCandidate) {
+  if (KNOB_RADIO && !paired && pairCandidate) {
     static unsigned long reqAt = 0;
     if (now - reqAt > 500) {                      // ask until the dash answers
       reqAt = now;
