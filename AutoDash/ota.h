@@ -215,23 +215,18 @@ bool ota_install(void (*progress)(int pct)) {
 // GitHub answers ".../releases/latest/download/<name>" with a redirect to its file
 // server; follow it once, then hand the open connection to `use`.
 static int ota_openReleaseFile(const char* name, OtaClient& client, HTTPClient& http) {
-  HTTPClient first;
-  const char* keys[] = { "Location" };
-  first.collectHeaders(keys, 1);
-  first.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  if (!first.begin(client, ota_base() + name)) { ota_lastError = "Bad update URL"; return -1; }
-  int code = first.GET();
-  String url = (code >= 301 && code <= 308) ? first.header("Location") : "";
-  first.end();
-  if (!url.length()) {
+  // One request, redirects followed by HTTPClient itself - the same way the dash's
+  // own firmware update downloads firmware.bin (that path is proven).
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  if (!http.begin(client, ota_base() + name)) { ota_lastError = "Bad update URL"; return -1; }
+  int code = http.GET();
+  if (code != 200) {
     if (code < 0) { char err[96] = ""; client.lastError(err, sizeof(err)); ota_lastError = String("Can't reach GitHub: ") + (err[0] ? err : HTTPClient::errorToString(code).c_str()); }
     else ota_lastError = code == 404 ? String(name) + " isn't in the latest release" : "GitHub said " + String(code);
+    http.end();
     return -1;
   }
-  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
-  http.begin(client, url);
-  code = http.GET();
-  if (code != 200) { ota_lastError = "Download failed (" + String(code) + ")"; http.end(); return -1; }
   return http.getSize();
 }
 
@@ -239,6 +234,7 @@ static int ota_openReleaseFile(const char* name, OtaClient& client, HTTPClient& 
 bool ota_getReleaseText(const char* name, String& out) {
   OtaClient client; ota_setupClient(client);
   HTTPClient http;
+  ota_lastError = "";
   if (ota_openReleaseFile(name, client, http) < 0) return false;
   out = http.getString();
   out.trim();
