@@ -258,7 +258,7 @@ long ota_downloadToFile(const char* name, fs::FS& fs, const char* path, String& 
   if (!f) { ota_lastError = "Can't write to the dash's storage"; http.end(); return -1; }
   MD5Builder m; m.begin();
   NetworkClient* s = http.getStreamPtr();
-  uint8_t buf[1024];
+  static uint8_t buf[1024];                         // static: keep it off the (small) loop stack
   long got = 0;
   unsigned long last = millis();
   while (got < total && millis() - last < 15000) {

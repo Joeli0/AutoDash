@@ -105,6 +105,9 @@ static void startDisplay() {
   ESP_ERROR_CHECK(esp_lv_adapter_start());
 }
 
+// Room for TLS downloads (updates, knob firmware) on the main task - the default 8 KB is tight.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+
 void setup() {
   Serial.begin(115200);
   Serial.println("Auto Dash starting");
