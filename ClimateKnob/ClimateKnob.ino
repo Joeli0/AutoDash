@@ -23,13 +23,14 @@
 #include <WiFi.h>
 #include <esp_now.h>
 #include <esp_wifi.h>
+#include <esp_mac.h>
 #include <Preferences.h>
 #include <lvgl.h>
 #include <Arduino_GFX_Library.h>
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.1.0"
+#define KNOB_VERSION "0.1.1"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -232,7 +233,7 @@ void setup() {
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
-  WiFi.macAddress(myMac);
+  esp_read_mac(myMac, ESP_MAC_WIFI_STA);        // this knob's radio address (read straight from the chip)
   if (esp_now_init() != ESP_OK) Serial.println("[KNOB] ESP-NOW start failed");
   esp_now_register_recv_cb(onRecv);
   if (paired) addPeer(dashMac);
@@ -343,6 +344,12 @@ void loop() {
     view.bannerLvl = st.bannerLvl;
     memcpy(view.banner, st.banner, sizeof(view.banner));
     view.banner[sizeof(view.banner) - 1] = 0;
+  }
+  static unsigned long logAt = 0;
+  if (now - logAt > 5000) {
+    logAt = now;
+    Serial.printf("[KNOB] %s, channel %d, %s\n", paired ? "paired" : "not paired", channel,
+                  linked() ? "dash connected" : pairCandidate ? "dash found (pairing)" : "looking for dash");
   }
   static unsigned long uiAt = 0;
   if (now - uiAt > 50) { uiAt = now; kui_update(view); }
