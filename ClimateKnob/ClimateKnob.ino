@@ -24,13 +24,15 @@
 #include <esp_now.h>
 #include <esp_wifi.h>
 #include <esp_mac.h>
+#include <esp_lcd_panel_rgb.h>
+#include <esp_lcd_panel_ops.h>
 #include <Preferences.h>
 #include <lvgl.h>
 #include <Arduino_GFX_Library.h>
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.1.1"
+#define KNOB_VERSION "0.1.2"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -47,19 +49,52 @@
 #define ENC_DIRECTION 1
 // If red and blue look swapped on screen, change to 0x08:
 #define PANEL_MADCTL  0x00
+// Set to 0 to test the screen with the radio switched off:
+#define KNOB_RADIO    1
 
+// The ST7701 is set up over a 3-wire SPI link (Arduino_GFX does that part), then the
+// picture is streamed over the 16-bit RGB bus by the ESP32's own LCD driver - with a
+// bounce buffer and a regular re-sync, the same recipe that keeps the 5" dash steady.
 Arduino_DataBus* bus = new Arduino_SWSPI(GFX_NOT_DEFINED /* DC */, 1 /* CS */, 46 /* SCK */, 0 /* SDA */, GFX_NOT_DEFINED /* MISO */);
-Arduino_ESP32RGBPanel* rgbpanel = new Arduino_ESP32RGBPanel(
-    2 /* DE */, 42 /* VSYNC */, 3 /* HSYNC */, 45 /* PCLK */,
-    11 /* R0 */, 15 /* R1 */, 12 /* R2 */, 16 /* R3 */, 21 /* R4 */,
-    39 /* G0 */, 7 /* G1 */, 47 /* G2 */, 8 /* G3 */, 48 /* G4 */, 9 /* G5 */,
-    4 /* B0 */, 41 /* B1 */, 5 /* B2 */, 40 /* B3 */, 6 /* B4 */,
-    1 /* hsync_polarity */, 10 /* hsync_front_porch */, 8 /* hsync_pulse_width */, 50 /* hsync_back_porch */,
-    1 /* vsync_polarity */, 10 /* vsync_front_porch */, 8 /* vsync_pulse_width */, 20 /* vsync_back_porch */,
-    0 /* pclk_active_neg */, 12000000 /* pixel clock: kept low so Wi-Fi doesn't upset the picture */);
-Arduino_RGB_Display* gfx = new Arduino_RGB_Display(
-    480, 480, rgbpanel, 0 /* rotation */, true /* auto_flush */,
-    bus, GFX_NOT_DEFINED /* RST */, st7701_type5_init_operations, sizeof(st7701_type5_init_operations));
+static esp_lcd_panel_handle_t panel = nullptr;
+
+static bool panel_start() {
+  // 1) ST7701 registers (Makerfabs' settings)
+  bus->begin();
+  bus->batchOperation(st7701_type5_init_operations, sizeof(st7701_type5_init_operations));
+  bus->beginWrite();
+  bus->writeCommand(0xFF); bus->write(0x77); bus->write(0x01); bus->write(0x00); bus->write(0x00); bus->write(0x10);
+  bus->writeCommand(0xC7); bus->write(0x00);
+  bus->writeCommand(0xFF); bus->write(0x77); bus->write(0x01); bus->write(0x00); bus->write(0x00); bus->write(0x00);
+  bus->writeCommand(0x36); bus->write(PANEL_MADCTL);
+  bus->endWrite();
+
+  // 2) RGB stream
+  esp_lcd_rgb_panel_config_t c = {};
+  c.clk_src = LCD_CLK_SRC_DEFAULT;
+  c.timings.pclk_hz = 12 * 1000 * 1000;
+  c.timings.h_res = 480;
+  c.timings.v_res = 480;
+  c.timings.hsync_pulse_width = 8;  c.timings.hsync_back_porch = 50; c.timings.hsync_front_porch = 10;
+  c.timings.vsync_pulse_width = 8;  c.timings.vsync_back_porch = 20; c.timings.vsync_front_porch = 10;
+  c.data_width = 16;
+  c.bits_per_pixel = 16;
+  c.num_fbs = 1;
+  c.bounce_buffer_size_px = 480 * 10;
+  c.sram_trans_align = 8;
+  c.psram_trans_align = 64;
+  c.hsync_gpio_num = 3; c.vsync_gpio_num = 42; c.de_gpio_num = 2; c.pclk_gpio_num = 45;
+  c.disp_gpio_num = -1;
+  const int data[16] = { 4, 41, 5, 40, 6,            // B0-B4
+                         39, 7, 47, 8, 48, 9,        // G0-G5
+                         11, 15, 12, 16, 21 };       // R0-R4
+  for (int i = 0; i < 16; i++) c.data_gpio_nums[i] = data[i];
+  c.flags.fb_in_psram = 1;
+  if (esp_lcd_new_rgb_panel(&c, &panel) != ESP_OK) return false;
+  esp_lcd_panel_reset(panel);
+  esp_lcd_panel_init(panel);
+  return true;
+}
 
 // ---------------------------------------------------------------- encoder (interrupt)
 static volatile int  enc_count = 0;
@@ -93,7 +128,7 @@ static bool touch_read(int& x, int& y) {
 
 // ---------------------------------------------------------------- LVGL glue
 static void lv_flush(lv_disp_drv_t* drv, const lv_area_t* a, lv_color_t* px) {
-  gfx->draw16bitRGBBitmap(a->x1, a->y1, (uint16_t*)px, a->x2 - a->x1 + 1, a->y2 - a->y1 + 1);
+  esp_lcd_panel_draw_bitmap(panel, a->x1, a->y1, a->x2 + 1, a->y2 + 1, px);   // copies into the frame buffer
   lv_disp_flush_ready(drv);
 }
 static void lv_touch(lv_indev_drv_t* drv, lv_indev_data_t* data) {
@@ -191,21 +226,15 @@ void setup() {
   Wire.begin(PIN_SDA, PIN_SCL);
 
   // display
-  if (!gfx->begin()) Serial.println("[KNOB] display start failed");
-  // same panel direction / colour order as Makerfabs' own firmware
-  bus->beginWrite();
-  bus->writeCommand(0xFF); bus->write(0x77); bus->write(0x01); bus->write(0x00); bus->write(0x00); bus->write(0x10);
-  bus->writeCommand(0xC7); bus->write(0x00);
-  bus->writeCommand(0xFF); bus->write(0x77); bus->write(0x01); bus->write(0x00); bus->write(0x00); bus->write(0x00);
-  bus->writeCommand(0x36); bus->write(PANEL_MADCTL);
-  bus->endWrite();
-  gfx->fillScreen(0x0000);
+  if (!panel_start()) Serial.println("[KNOB] display start FAILED");
   digitalWrite(PIN_BL, HIGH);
+  Serial.printf("[KNOB] memory free: internal %u, PSRAM %u\n",
+                heap_caps_get_free_size(MALLOC_CAP_INTERNAL), heap_caps_get_free_size(MALLOC_CAP_SPIRAM));
 
   // LVGL
   lv_init();
   static lv_disp_draw_buf_t db;
-  size_t n = 480 * 48;
+  size_t n = 480 * 30;
   lv_color_t* b1 = (lv_color_t*)heap_caps_malloc(n * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   lv_color_t* b2 = (lv_color_t*)heap_caps_malloc(n * sizeof(lv_color_t), MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
   lv_disp_draw_buf_init(&db, b1, b2, n);
@@ -230,6 +259,7 @@ void setup() {
   if (!myKey) { myKey = esp_random() | 1; prefs.putUInt("key", myKey); }
 
   // radio: ESP-NOW only, no router
+#if KNOB_RADIO
   WiFi.mode(WIFI_STA);
   WiFi.disconnect();
   esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
@@ -237,6 +267,10 @@ void setup() {
   if (esp_now_init() != ESP_OK) Serial.println("[KNOB] ESP-NOW start failed");
   esp_now_register_recv_cb(onRecv);
   if (paired) addPeer(dashMac);
+#else
+  esp_read_mac(myMac, ESP_MAC_WIFI_STA);
+  Serial.println("[KNOB] radio OFF (KNOB_RADIO 0) - screen test only");
+#endif
   Serial.printf("[KNOB] v%s  %02X:%02X:%02X:%02X:%02X:%02X  %s\n", KNOB_VERSION,
                 myMac[0], myMac[1], myMac[2], myMac[3], myMac[4], myMac[5], paired ? "paired" : "not paired");
 }
@@ -284,7 +318,7 @@ void loop() {
 
   // ---- find the dash: step through channels while we can't hear it
   bool haveDash = paired ? linked() : pairCandidate;
-  if (!haveDash && now - hopAt > 450) {
+  if (KNOB_RADIO && !haveDash && now - hopAt > 450) {
     hopAt = now;
     channel = channel % 13 + 1;
     esp_wifi_set_channel(channel, WIFI_SECOND_CHAN_NONE);
@@ -345,6 +379,10 @@ void loop() {
     memcpy(view.banner, st.banner, sizeof(view.banner));
     view.banner[sizeof(view.banner) - 1] = 0;
   }
+  // keep the picture locked in place (same fix as the dash)
+  static unsigned long syncAt = 0;
+  if (panel && now - syncAt > 2000) { syncAt = now; esp_lcd_rgb_panel_restart(panel); }
+
   static unsigned long logAt = 0;
   if (now - logAt > 5000) {
     logAt = now;
