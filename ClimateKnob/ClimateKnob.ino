@@ -35,7 +35,7 @@
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.2.1"
+#define KNOB_VERSION "0.2.2"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -52,6 +52,10 @@
 #define ENC_DIRECTION 1
 // If red and blue look swapped on screen, change to 0x08:
 #define PANEL_MADCTL  0x00
+// If taps land in the wrong place, flip these (1 = on). The serial monitor prints each tap.
+#define TOUCH_SWAP_XY 0
+#define TOUCH_FLIP_X  0
+#define TOUCH_FLIP_Y  0
 // Set to 0 to test the screen with the radio switched off:
 #define KNOB_RADIO    1
 
@@ -116,17 +120,31 @@ static int enc_takeClicks() {                    // whole clicks since last call
 }
 
 // ---------------------------------------------------------------- touch (CST826)
+static uint32_t touch_errors = 0;
 static bool touch_read(int& x, int& y) {
   uint8_t d[7];
   Wire.beginTransmission(TOUCH_ADDR);
   Wire.write(0x02);
-  if (Wire.endTransmission(true)) return false;
-  if (Wire.requestFrom((uint8_t)TOUCH_ADDR, (uint8_t)7) != 7) return false;
+  if (Wire.endTransmission(true)) { touch_errors++; return false; }
+  if (Wire.requestFrom((uint8_t)TOUCH_ADDR, (uint8_t)7) != 7) { touch_errors++; return false; }
   for (int i = 0; i < 7; i++) d[i] = Wire.read();
-  if ((d[1] >> 6) != 2) return false;            // 2 = finger on the screen
-  x = d[2] | ((d[1] & 0x0F) << 8);
-  y = d[4] | ((d[3] & 0x0F) << 8);
-  return x < 480 && y < 480;
+  int ev = d[1] >> 6;
+  int points = d[0] & 0x0F;
+  if (ev != 2 && !(ev == 0 && points > 0)) return false;   // 2 = finger on the screen (0 = just touched)
+  int rx = d[2] | ((d[1] & 0x0F) << 8);
+  int ry = d[4] | ((d[3] & 0x0F) << 8);
+  x = rx; y = ry;
+  if (TOUCH_SWAP_XY) { int t = x; x = y; y = t; }
+  if (TOUCH_FLIP_X) x = 479 - x;
+  if (TOUCH_FLIP_Y) y = 479 - y;
+  x = constrain(x, 0, 479);
+  y = constrain(y, 0, 479);
+  static unsigned long lastLog = 0;
+  if (millis() - lastLog > 300) {                       // one line per tap, not a flood
+    lastLog = millis();
+    Serial.printf("[TOUCH] raw %d,%d -> screen %d,%d\n", rx, ry, x, y);
+  }
+  return true;
 }
 
 // ---------------------------------------------------------------- LVGL glue
@@ -328,6 +346,11 @@ void setup() {
   enc_lastA = digitalRead(PIN_ENC_A);
   attachInterrupt(PIN_ENC_A, enc_isr, CHANGE);
   Wire.begin(PIN_SDA, PIN_SCL);
+  // what's on the touch I2C bus (expect 0x15 = touch chip)
+  Serial.print("[KNOB] I2C devices:");
+  int found = 0;
+  for (uint8_t a = 1; a < 127; a++) { Wire.beginTransmission(a); if (Wire.endTransmission() == 0) { Serial.printf(" 0x%02X", a); found++; } }
+  Serial.println(found ? "" : " none (touch chip not answering)");
 
   // display
   if (!panel_start()) Serial.println("[KNOB] display start FAILED");
@@ -498,8 +521,9 @@ void loop() {
   static unsigned long logAt = 0;
   if (now - logAt > 5000) {
     logAt = now;
-    Serial.printf("[KNOB] %s, channel %d, %s\n", paired ? "paired" : "not paired", channel,
-                  linked() ? "dash connected" : pairCandidate ? "dash found (pairing)" : "looking for dash");
+    Serial.printf("[KNOB] %s, channel %d, %s, touch read errors %u\n", paired ? "paired" : "not paired", channel,
+                  linked() ? "dash connected" : pairCandidate ? "dash found (pairing)" : "looking for dash",
+                  (unsigned)touch_errors);
   }
   static unsigned long uiAt = 0;
   if (now - uiAt > 50) { uiAt = now; kui_update(view); }
