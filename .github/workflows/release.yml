@@ -12,6 +12,7 @@ on:
     paths:                  # every code change is test-built; a release is only
       - 'AutoDash/**'        # published when version.h has a new version number
       - 'ClimateKnob/**'
+      - 'BlowerNode/**'
       - 'config/**'
       - '.github/workflows/release.yml'
     tags: ['v*']
@@ -71,6 +72,11 @@ jobs:
 
       - name: Compile climate knob
         run: arduino-cli compile --fqbn "$FQBN" --output-dir build-knob ClimateKnob
+
+      - name: Compile blower node (ESP32-C3)
+        run: |
+          cmp AutoDash/autodash_link.h BlowerNode/autodash_link.h
+          arduino-cli compile --fqbn "esp32:esp32:esp32c3:CDCOnBoot=cdc" --output-dir build-blower BlowerNode
 
       - name: Package
         run: |
