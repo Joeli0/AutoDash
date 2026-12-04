@@ -98,6 +98,15 @@ static int mb_writeCoil(uint8_t addr, uint16_t coil, bool on) {
   return n ? MB_BADCRC : MB_TIMEOUT;
 }
 
+// Write one holding register (function 06). Waveshare boards: 0x4000 = device address.
+static int mb_writeReg(uint8_t addr, uint16_t reg, uint16_t val) {
+  uint8_t q[8] = { addr, 6, (uint8_t)(reg >> 8), (uint8_t)reg, (uint8_t)(val >> 8), (uint8_t)val };
+  uint16_t c = mb_crc(q, 6); q[6] = c & 0xFF; q[7] = c >> 8;
+  uint8_t r[32];
+  int n = mb_exchange(q, 8, r, sizeof(r), 200);
+  return n ? MB_OK : MB_TIMEOUT;          // some boards answer from the new address; the rescan confirms
+}
+
 // ---------------------------------------------------------------- bus state
 struct BusDev {
   uint8_t  addr;
@@ -109,9 +118,9 @@ struct BusDev {
 static BusDev bus_dev[BUS_MAX_DEV];
 static int    bus_devCount = 0;
 
-enum BusReq { BUS_NONE, BUS_SCAN, BUS_TOGGLE, BUS_CLOSE };
+enum BusReq { BUS_NONE, BUS_SCAN, BUS_TOGGLE, BUS_CLOSE, BUS_SETADDR };
 static volatile BusReq bus_req = BUS_NONE;
-static volatile int    bus_reqDev = 0, bus_reqCh = 0;
+static volatile int    bus_reqDev = 0, bus_reqCh = 0, bus_reqAddr = 0;
 static bool            bus_open = false;
 static bool            bus_scanned = false;
 static unsigned long   bus_lastPoll = 0;
@@ -135,6 +144,58 @@ static void busStatus(const char* t, uint32_t color) {      // caller holds the 
 
 static void onBusScan(lv_event_t* e)  { bus_req = BUS_SCAN; }
 static void onBusClose(lv_event_t* e) { bus_req = BUS_CLOSE; }
+// ---- change-address popup
+static struct { lv_obj_t* pop; lv_obj_t* val; int dev; int addr; } ba;
+static bool busAddrUsed(int a) { for (int i = 0; i < bus_devCount; i++) if (bus_dev[i].addr == a) return true; return false; }
+static void baShow() { char t[8]; snprintf(t, sizeof(t), "%d", ba.addr); lv_label_set_text(ba.val, t); }
+static void baStep(lv_event_t* e) {
+  int d = (int)(intptr_t)lv_event_get_user_data(e);
+  int a = ba.addr;
+  for (int i = 0; i < 247; i++) { a += d; if (a < 1) a = 247; if (a > 247) a = 1; if (!busAddrUsed(a)) break; }
+  ba.addr = a; baShow();
+}
+static void baClose(lv_event_t* e) { if (ba.pop) { lv_obj_del(ba.pop); ba.pop = nullptr; } }
+static void baSet(lv_event_t* e) {
+  bus_reqDev = ba.dev; bus_reqAddr = ba.addr; bus_req = BUS_SETADDR;
+  baClose(e);
+}
+static void onBusAddr(lv_event_t* e) {
+  if (ba.pop) return;
+  ba.dev = (int)(intptr_t)lv_event_get_user_data(e);
+  ba.addr = bus_dev[ba.dev].addr;
+  int a = ba.addr;
+  for (int i = 0; i < 247; i++) { a = a % 247 + 1; if (!busAddrUsed(a)) break; }
+  ba.addr = a;
+  ba.pop = lv_obj_create(lv_layer_top());
+  lv_obj_set_size(ba.pop, ui.W, ui.H);
+  lv_obj_set_style_bg_color(ba.pop, lv_color_black(), 0);
+  lv_obj_set_style_bg_opa(ba.pop, LV_OPA_70, 0);
+  lv_obj_set_style_border_width(ba.pop, 0, 0);
+  lv_obj_set_style_radius(ba.pop, 0, 0);
+  lv_obj_t* c = card(ba.pop);
+  lv_obj_set_size(c, S(520), LV_SIZE_CONTENT);
+  lv_obj_center(c);
+  lv_obj_set_style_pad_row(c, S(12), 0);
+  char t[96];
+  snprintf(t, sizeof(t), "Change board address %d to:", bus_dev[ba.dev].addr);
+  label(c, t, F_M, C_TEXT);
+  lv_obj_t* r = row(c, S(16));
+  lv_obj_set_size(r, lv_pct(100), S(70));
+  button(r, LV_SYMBOL_MINUS, F_L, S(90), S(64), baStep, (void*)(intptr_t)-1);
+  ba.val = label(r, "", F_XL, C_AMBER);
+  lv_obj_set_flex_grow(ba.val, 1);
+  lv_obj_set_style_text_align(ba.val, LV_TEXT_ALIGN_CENTER, 0);
+  button(r, LV_SYMBOL_PLUS, F_L, S(90), S(64), baStep, (void*)(intptr_t)1);
+  lv_obj_t* note = label(c, "Only one board may use an address. If two boards still share one, connect just the new board's A/B wires while you change it.", F_S, C_MUTED);
+  lv_obj_set_width(note, lv_pct(100));
+  lv_label_set_long_mode(note, LV_LABEL_LONG_WRAP);
+  lv_obj_t* r2 = row(c, S(12));
+  lv_obj_set_size(r2, lv_pct(100), S(60));
+  lv_obj_t* b1 = button(r2, "Set address", F_M, 10, S(60), baSet, NULL);  lv_obj_set_flex_grow(b1, 1);
+  lv_obj_t* b2 = button(r2, "Cancel", F_M, 10, S(60), baClose, NULL);     lv_obj_set_flex_grow(b2, 1);
+  baShow();
+}
+
 static void onBusCoil(lv_event_t* e) {
   intptr_t v = (intptr_t)lv_event_get_user_data(e);
   if (ui_running && !dash_simulation) { busStatus("Stop the engine to click relays from here.", C_AMBER); return; }
@@ -168,7 +229,11 @@ static void busBuildList() {
     char t[96];
     snprintf(t, sizeof(t), "ADDRESS %d  -  %s%s%s", v.addr,
              v.ai ? "analog inputs  " : "", v.di ? "digital inputs  " : "", v.coils ? "relays" : "");
-    captionRow(c, t);
+    lv_obj_t* hr = row(c, S(12));
+    lv_obj_set_size(hr, lv_pct(100), S(48));
+    lv_obj_t* cap = captionRow(hr, t);
+    lv_obj_set_flex_grow(cap, 1);
+    button(hr, "Change address", F_S, S(190), S(44), onBusAddr, (void*)(intptr_t)d);
     if (v.ai) {
       lv_obj_t* r = row(c, S(8)); lv_obj_set_size(r, lv_pct(100), S(58));
       for (int i = 0; i < 8; i++) { char n[8]; snprintf(n, sizeof(n), "AI%d", i + 1); bui.aiLbl[d][i] = busCell(r, n, cw); }
@@ -351,6 +416,22 @@ void dash_bus_loop() {
     return;
   }
   if (r == BUS_SCAN) { busDoScan(); bus_lastPoll = 0; }
+  if (r == BUS_SETADDR && bus_reqDev < bus_devCount) {
+    uint8_t from = bus_dev[bus_reqDev].addr;
+    int to = bus_reqAddr;
+    mb_writeReg(from, 0x4000, (uint16_t)to);
+    Serial.printf("[BUS] address %d -> %d\n", from, to);
+    delay(300);
+    busDoScan();                                            // shows whether it took
+    DASH_LOCK();
+    char t[96];
+    bool ok = false;
+    for (int i = 0; i < bus_devCount; i++) if (bus_dev[i].addr == to) ok = true;
+    snprintf(t, sizeof(t), ok ? "Board is now at address %d. Update web setup if it was in use." : "Address %d didn't show up - try power-cycling the board, then Scan.", to);
+    busStatus(t, ok ? C_GREEN : C_AMBER);
+    DASH_UNLOCK();
+    bus_lastPoll = 0;
+  }
   if (r == BUS_TOGGLE && bus_reqDev < bus_devCount) {
     BusDev& d = bus_dev[bus_reqDev];
     bool on = !((d.coilBits >> bus_reqCh) & 1);
