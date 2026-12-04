@@ -95,6 +95,12 @@ const char* (*dash_knobVersion)() = nullptr;
 void (*dash_knobUpdate)(bool force) = nullptr;
 bool (*dash_knobUpdating)() = nullptr;
 const char* (*dash_knobUpdateMsg)(int& pct) = nullptr;
+bool (*dash_blowerPaired)() = nullptr;
+bool (*dash_blowerConnected)() = nullptr;
+const char* (*dash_blowerVersion)() = nullptr;
+int  (*dash_blowerOutput)() = nullptr;
+void (*dash_blowerForget)() = nullptr;
+void (*dash_pairStop)() = nullptr;
 
 // ===================== HELPERS =====================
 static int S(int v) { return v * ui.H / 480; }          // scale from the 480-px-tall design
@@ -327,15 +333,32 @@ static void onFan(lv_event_t* e) {
 }
 static void onMode(lv_event_t* e) { ui.ctl->mode = (uint8_t)(intptr_t)lv_event_get_user_data(e); }
 
-// ---- climate knob popup
-static struct { lv_obj_t* btn; lv_obj_t* btnLbl; lv_obj_t* pop; lv_obj_t* status; lv_obj_t* pairBtn; lv_obj_t* forgetBtn;
+// ---- wireless devices popup (climate knob + blower node)
+static struct { lv_obj_t* btn; lv_obj_t* btnK; lv_obj_t* btnB; lv_obj_t* pop; lv_obj_t* status;
+                lv_obj_t* kLbl; lv_obj_t* kForget; lv_obj_t* bLbl; lv_obj_t* bForget;
+                lv_obj_t* pairBtn; lv_obj_t* pairLbl;
                 lv_obj_t* updBtn; lv_obj_t* updLbl; lv_obj_t* bar; } kn;
 static void knobClose(lv_event_t* e) { if (kn.pop) { lv_obj_del(kn.pop); kn.pop = nullptr; } }
-static void knobPair(lv_event_t* e)  { if (dash_knobPair) dash_knobPair(); }
+static void knobPair(lv_event_t* e) {
+  bool pairing = dash_knobPairing && dash_knobPairing();
+  if (pairing) { if (dash_pairStop) dash_pairStop(); }
+  else if (dash_knobPair) dash_knobPair();
+}
 static void knobForget(lv_event_t* e) { if (dash_knobForget) dash_knobForget(); }
+static void blowerForget(lv_event_t* e) { if (dash_blowerForget) dash_blowerForget(); }
 static void knobUpdate(lv_event_t* e) {
   if (ui_running && !dash_simulation) { setText(kn.updLbl, "Stop the engine to update the knob."); return; }
   if (dash_knobUpdate) dash_knobUpdate(false);
+}
+static lv_obj_t* devRow(lv_obj_t* parent, lv_obj_t** lbl, lv_obj_t** forget, lv_event_cb_t cb) {
+  lv_obj_t* r = row(parent, S(12));
+  lv_obj_set_size(r, lv_pct(100), S(60));
+  *lbl = label(r, "", F_M, C_MUTED);
+  lv_obj_set_flex_grow(*lbl, 1);
+  lv_label_set_long_mode(*lbl, LV_LABEL_LONG_WRAP);
+  *forget = button(r, "Forget", F_M, S(130), S(56), cb, NULL);
+  lv_obj_set_style_opa(*forget, LV_OPA_40, LV_STATE_DISABLED);
+  return r;
 }
 static void onKnobBtn(lv_event_t* e) {
   if (kn.pop) return;
@@ -346,21 +369,22 @@ static void onKnobBtn(lv_event_t* e) {
   lv_obj_set_style_border_width(kn.pop, 0, 0);
   lv_obj_set_style_radius(kn.pop, 0, 0);
   lv_obj_t* c = card(kn.pop);
-  lv_obj_set_size(c, S(560), LV_SIZE_CONTENT);
+  lv_obj_set_size(c, S(620), LV_SIZE_CONTENT);
   lv_obj_center(c);
-  lv_obj_set_style_pad_row(c, S(14), 0);
-  label(c, "Climate knob", F_L, C_TEXT);
-  kn.status = label(c, "", F_M, C_MUTED);
+  lv_obj_set_style_pad_row(c, S(10), 0);
+  label(c, "Wireless devices", F_L, C_TEXT);
+  devRow(c, &kn.kLbl, &kn.kForget, knobForget);
+  devRow(c, &kn.bLbl, &kn.bForget, blowerForget);
+  kn.status = label(c, "", F_S, C_MUTED);
   lv_obj_set_width(kn.status, lv_pct(100));
   lv_label_set_long_mode(kn.status, LV_LABEL_LONG_WRAP);
   lv_obj_t* r = row(c, S(12));
   lv_obj_set_size(r, lv_pct(100), S(60));
-  kn.pairBtn = button(r, "Pair knob", F_M, 10, S(60), knobPair, NULL);   lv_obj_set_flex_grow(kn.pairBtn, 1);
-  kn.forgetBtn = button(r, "Forget knob", F_M, 10, S(60), knobForget, NULL); lv_obj_set_flex_grow(kn.forgetBtn, 1);
-  lv_obj_set_style_opa(kn.forgetBtn, LV_OPA_40, LV_STATE_DISABLED);
+  kn.pairBtn = button(r, "Pair a device", F_M, 10, S(60), knobPair, NULL); lv_obj_set_flex_grow(kn.pairBtn, 1);
+  kn.pairLbl = lv_obj_get_child(kn.pairBtn, 0);
   lv_obj_set_style_opa(kn.pairBtn, LV_OPA_40, LV_STATE_DISABLED);
-  lv_obj_t* cl = button(r, "Close", F_M, 10, S(60), knobClose, NULL);      lv_obj_set_flex_grow(cl, 1);
-  // firmware update
+  lv_obj_t* cl = button(r, "Close", F_M, 10, S(60), knobClose, NULL);     lv_obj_set_flex_grow(cl, 1);
+  // knob firmware update
   lv_obj_t* u = row(c, S(12));
   lv_obj_set_size(u, lv_pct(100), S(60));
   kn.updBtn = button(u, LV_SYMBOL_DOWNLOAD " Update knob", F_M, S(240), S(60), knobUpdate, NULL);
@@ -375,39 +399,62 @@ static void onKnobBtn(lv_event_t* e) {
   lv_obj_set_style_bg_color(kn.bar, C(C_BLUE), LV_PART_INDICATOR);
   lv_obj_add_flag(kn.bar, LV_OBJ_FLAG_HIDDEN);
 }
-// keep the knob button + popup text current (called from dash_ui_update)
+static void setDis(lv_obj_t* o, bool dis) { if (dis) lv_obj_add_state(o, LV_STATE_DISABLED); else lv_obj_clear_state(o, LV_STATE_DISABLED); }
+// green = connected, amber = paired but not heard from, grey = not paired
+static uint32_t devColor(bool paired, bool linked) { return linked ? C_GREEN : paired ? C_AMBER : C_MUTED; }
+
+// keep the climate-page button + popup current (called from dash_ui_update)
 static void knobRefresh() {
-  bool linked = dash_knobConnected && dash_knobConnected();
+  bool kLinked = dash_knobConnected && dash_knobConnected();
+  bool kPaired = cfg.knobPaired;
+  bool bLinked = dash_blowerConnected && dash_blowerConnected();
+  bool bPaired = dash_blowerPaired && dash_blowerPaired();
   bool pairing = dash_knobPairing && dash_knobPairing();
-  static int8_t lastLinked = -1;
-  if (kn.btn && lastLinked != (int8_t)linked) {
-    lastLinked = linked;
-    lv_obj_set_style_text_color(kn.btnLbl, C(linked ? C_GREEN : C_MUTED), 0);
-  }
+  static int lastK = -1, lastB = -1;
+  int kc = devColor(kPaired, kLinked), bc = devColor(bPaired, bLinked);
+  if (kn.btnK && kc != lastK) { lastK = kc; lv_obj_set_style_text_color(kn.btnK, C(kc), 0); }
+  if (kn.btnB && bc != lastB) { lastB = bc; lv_obj_set_style_text_color(kn.btnB, C(bc), 0); }
   if (!kn.pop) return;
+
   char t[160];
-  if (pairing) snprintf(t, sizeof(t), "Pairing for %d s... Power up the knob now. It pairs by itself and shows \"Paired\".", dash_knobPairSecs ? dash_knobPairSecs() : 0);
-  else if (!cfg.knobPaired) snprintf(t, sizeof(t), "No knob paired. Tap Pair knob, then power up the knob.");
-  else if (linked) snprintf(t, sizeof(t), "Knob %02X:%02X:%02X:%02X:%02X:%02X is connected.", cfg.knobMac[0], cfg.knobMac[1], cfg.knobMac[2], cfg.knobMac[3], cfg.knobMac[4], cfg.knobMac[5]);
-  else snprintf(t, sizeof(t), "Knob paired but not connected (off, or out of range). This screen still controls the climate.");
+  const char* kv = dash_knobVersion ? dash_knobVersion() : "";
+  if (kLinked) snprintf(t, sizeof(t), LV_SYMBOL_OK " Climate knob: connected%s%s", kv[0] ? "  v" : "", kv);
+  else if (kPaired) snprintf(t, sizeof(t), "Climate knob: paired, not connected (off or out of range)");
+  else snprintf(t, sizeof(t), "Climate knob: not paired");
+  setText(kn.kLbl, t);
+  lv_obj_set_style_text_color(kn.kLbl, C(kc), 0);
+
+  const char* bv = dash_blowerVersion ? dash_blowerVersion() : "";
+  if (bLinked) snprintf(t, sizeof(t), LV_SYMBOL_OK " Blower node: connected, running %d%%%s%s",
+                        dash_blowerOutput ? dash_blowerOutput() : 0, bv[0] ? "  v" : "", bv);
+  else if (bPaired) snprintf(t, sizeof(t), "Blower node: paired, not connected (no power?)");
+  else snprintf(t, sizeof(t), "Blower node: not paired");
+  setText(kn.bLbl, t);
+  lv_obj_set_style_text_color(kn.bLbl, C(bc), 0);
+
+  if (pairing) snprintf(t, sizeof(t), "Pairing for %d s... Power up the knob and/or blower node now. Each pairs by itself.", dash_knobPairSecs ? dash_knobPairSecs() : 0);
+  else snprintf(t, sizeof(t), "The dash screen always controls the climate too, with or without these devices.");
   setText(kn.status, t);
-  lv_obj_set_style_text_color(kn.status, C(pairing ? C_BLUE : linked ? C_GREEN : C_MUTED), 0);
+  lv_obj_set_style_text_color(kn.status, C(pairing ? C_BLUE : C_MUTED), 0);
+  setText(kn.pairLbl, pairing ? "Stop pairing" : "Pair a device");
+
   bool updating = dash_knobUpdating && dash_knobUpdating();
-  if (pairing || !cfg.knobPaired || updating) lv_obj_add_state(kn.forgetBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.forgetBtn, LV_STATE_DISABLED);
-  if (updating) lv_obj_add_state(kn.pairBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.pairBtn, LV_STATE_DISABLED);
-  // update row
+  setDis(kn.kForget, pairing || !kPaired || updating);
+  setDis(kn.bForget, pairing || !bPaired);
+  setDis(kn.pairBtn, updating);
+
+  // knob firmware update row
   int pct = 0;
   const char* um = dash_knobUpdateMsg ? dash_knobUpdateMsg(pct) : "";
-  const char* kv = dash_knobVersion ? dash_knobVersion() : "";
   char u[128];
   if (um && um[0]) snprintf(u, sizeof(u), "%s", um);
-  else if (linked && kv[0]) snprintf(u, sizeof(u), "Knob firmware v%s", kv);
-  else if (linked) snprintf(u, sizeof(u), "Knob firmware: older than 0.2 (update it once over USB)");
+  else if (kLinked && kv[0]) snprintf(u, sizeof(u), "Checks GitHub for newer knob firmware.");
+  else if (kLinked) snprintf(u, sizeof(u), "Knob firmware older than 0.2 (update it once over USB)");
   else snprintf(u, sizeof(u), "Turn the knob on to update it.");
   setText(kn.updLbl, u);
   bool failed = um && strstr(um, "failed");
   lv_obj_set_style_text_color(kn.updLbl, C(failed ? C_RED : updating ? C_BLUE : C_MUTED), 0);
-  if (updating || !linked || !kv[0]) lv_obj_add_state(kn.updBtn, LV_STATE_DISABLED); else lv_obj_clear_state(kn.updBtn, LV_STATE_DISABLED);
+  setDis(kn.updBtn, updating || !kLinked || !kv[0]);
   if (updating) { lv_obj_clear_flag(kn.bar, LV_OBJ_FLAG_HIDDEN); lv_bar_set_value(kn.bar, pct, LV_ANIM_OFF); }
   else lv_obj_add_flag(kn.bar, LV_OBJ_FLAG_HIDDEN);
 }
@@ -485,8 +532,13 @@ static void buildClimate(lv_obj_t* p) {
     ui.modeBtn[i] = button(mr, names[i], F_M, 10, S(64), onMode, (void*)(intptr_t)i);
     lv_obj_set_flex_grow(ui.modeBtn[i], 1);
   }
-  kn.btn = button(mr, LV_SYMBOL_WIFI " Knob", F_M, S(130), S(64), onKnobBtn, NULL);
-  kn.btnLbl = lv_obj_get_child(kn.btn, 0);
+  kn.btn = button(mr, "Knob", F_S, S(130), S(64), onKnobBtn, NULL);    // tap: wireless devices
+  kn.btnK = lv_obj_get_child(kn.btn, 0);
+  lv_obj_set_flex_flow(kn.btn, LV_FLEX_FLOW_COLUMN);
+  lv_obj_set_flex_align(kn.btn, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+  lv_obj_set_style_pad_row(kn.btn, S(2), 0);
+  lv_label_set_text(kn.btnK, LV_SYMBOL_WIFI " Knob");
+  kn.btnB = label(kn.btn, LV_SYMBOL_WIFI " Blower", F_S, C_MUTED);
 }
 
 // ===================== SWITCHES PAGE =====================

@@ -59,6 +59,7 @@ struct __attribute__((packed)) LinkStatus {
   uint8_t  bannerLvl;                 // 0 none, 1 warning, 2 alarm
   char     banner[24];                // e.g. "LOW OIL PRESSURE"
   uint8_t  knobMac[6];                // the knob this dash is paired with (all 0 = none)
+  uint8_t  blowerMac[6];              // the blower node this dash is paired with (all 0 = none)
 };
 
 struct __attribute__((packed)) LinkCmd {
@@ -68,9 +69,12 @@ struct __attribute__((packed)) LinkCmd {
 };
 
 struct __attribute__((packed)) LinkPair {
-  LinkHdr  h;                         // key = the knob's new random key
-  char     name[16];
+  LinkHdr  h;                         // key = the device's new random key
+  char     name[16];                  // LINK_NAME_KNOB or LINK_NAME_BLOWER: decides which slot it pairs into
 };
+#define LINK_NAME_KNOB   "Climate knob"
+#define LINK_NAME_BLOWER "Blower node"
+// The blower node also sends LK_CMD / LC_PING every 2 s with value = its output %, plus LK_INFO.
 
 // ---- knob firmware update (dash sends, knob acknowledges every piece)
 //  BEGIN (size, md5) -> ACK next=0 ; DATA pieces, each ACKed with the next offset wanted ;

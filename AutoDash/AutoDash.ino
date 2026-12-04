@@ -132,6 +132,12 @@ void setup() {
   dash_knobUpdate    = link_startKnobUpdate;
   dash_knobUpdating  = link_knobUpdating;
   dash_knobUpdateMsg = link_knobUpdateMsg;
+  dash_blowerPaired    = link_blowerPaired;
+  dash_blowerConnected = link_blowerConnected;
+  dash_blowerVersion   = link_blowerVersion;
+  dash_blowerOutput    = link_blowerOutput;
+  dash_blowerForget    = link_forgetBlower;
+  dash_pairStop        = link_stopPairing;
   dash_web_attach(&data, &state, &ctl);
   dash_ui_setup(&ctl);
   io_setup();

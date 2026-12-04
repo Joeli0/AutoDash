@@ -24,6 +24,15 @@ static LinkCmd       link_cmd;
 static volatile bool link_pairNew = false;
 static uint8_t       link_pairMac[6];
 static uint32_t      link_pairKey;
+static bool          link_pairIsBlower = false;
+
+// blower node (its own slot; it only reports in, it never sends climate commands)
+static bool          bl_paired = false;
+static uint8_t       bl_mac[6];
+static uint32_t      bl_key = 0;
+static unsigned long bl_lastRx = 0;
+static char          bl_ver[12] = "";
+static volatile uint8_t bl_out = 0;
 
 // knob firmware version (from its INFO packets) and update progress
 static char          link_knobVer[12] = "";
@@ -39,6 +48,9 @@ static void link_loadPairing() {
   cfg.knobPaired = p.getBool("paired", false);
   if (p.getBytes("mac", cfg.knobMac, 6) != 6) cfg.knobPaired = false;
   cfg.knobKey = p.getUInt("key", 0);
+  bl_paired = p.getBool("bpaired", false);
+  if (p.getBytes("bmac", bl_mac, 6) != 6) bl_paired = false;
+  bl_key = p.getUInt("bkey", 0);
   p.end();
 }
 static void link_savePairing() {
@@ -47,6 +59,9 @@ static void link_savePairing() {
   p.putBool("paired", cfg.knobPaired);
   p.putBytes("mac", cfg.knobMac, 6);
   p.putUInt("key", cfg.knobKey);
+  p.putBool("bpaired", bl_paired);
+  p.putBytes("bmac", bl_mac, 6);
+  p.putUInt("bkey", bl_key);
   p.end();
 }
 
@@ -54,7 +69,20 @@ static bool link_isPairedMac(const uint8_t* mac) {
   return cfg.knobPaired && memcmp(mac, cfg.knobMac, 6) == 0;
 }
 
+static bool link_isBlower(const uint8_t* mac, uint32_t key) {
+  return bl_paired && memcmp(mac, bl_mac, 6) == 0 && key == bl_key;
+}
+
 static void link_onRecv(const esp_now_recv_info_t* info, const uint8_t* d, int len) {
+  // blower node reports (ping with its output %, and its version)
+  if (len >= (int)sizeof(LinkHdr) && link_isBlower(info->src_addr, ((const LinkHdr*)d)->key)) {
+    if (link_ok(d, len, LK_CMD, sizeof(LinkCmd))) { bl_out = (uint8_t)((const LinkCmd*)d)->value; bl_lastRx = millis(); }
+    else if (link_ok(d, len, LK_INFO, sizeof(LinkInfo))) {
+      memcpy(bl_ver, ((const LinkInfo*)d)->version, sizeof(bl_ver)); bl_ver[sizeof(bl_ver) - 1] = 0;
+      bl_lastRx = millis();
+    }
+    return;
+  }
   if (link_ok(d, len, LK_CMD, sizeof(LinkCmd))) {
     const LinkCmd* c = (const LinkCmd*)d;
     if (!link_isPairedMac(info->src_addr) || c->h.key != cfg.knobKey) return;   // not our knob
@@ -77,6 +105,7 @@ static void link_onRecv(const esp_now_recv_info_t* info, const uint8_t* d, int l
     if (millis() > link_pairUntil) return;                                        // not pairing now
     memcpy(link_pairMac, info->src_addr, 6);
     link_pairKey = ((const LinkPair*)d)->h.key;
+    link_pairIsBlower = strncmp(((const LinkPair*)d)->name, LINK_NAME_BLOWER, sizeof(((LinkPair*)0)->name)) == 0;
     link_pairNew = true;
   }
 }
@@ -101,6 +130,7 @@ static void link_start() {
   esp_now_register_recv_cb(link_onRecv);
   link_addPeer(LINK_BCAST);
   if (cfg.knobPaired) link_addPeer(cfg.knobMac);
+  if (bl_paired) link_addPeer(bl_mac);
   link_up = true;
   link_lastMode = WiFi.getMode();
   Serial.printf("[LINK] ready on channel %d, knob %s\n", WiFi.channel(), cfg.knobPaired ? "paired" : "not paired");
@@ -110,9 +140,20 @@ void dash_link_setup() { link_loadPairing(); link_start(); }
 
 // ---------------------------------------------------------------- for the screen
 bool link_knobConnected() { return cfg.knobPaired && link_lastRx && millis() - link_lastRx < 6000UL; }
+bool link_knobPaired() { return cfg.knobPaired; }
+bool link_blowerPaired() { return bl_paired; }
+bool link_blowerConnected() { return bl_paired && bl_lastRx && millis() - bl_lastRx < 6000UL; }
+const char* link_blowerVersion() { return bl_ver; }
+int  link_blowerOutput() { return bl_out; }
+void link_forgetBlower() {
+  bl_paired = false; memset(bl_mac, 0, 6); bl_key = 0; bl_lastRx = 0; bl_ver[0] = 0;
+  link_savePairing();
+  Serial.println("[LINK] blower node forgotten");
+}
 bool link_pairing() { return millis() < link_pairUntil; }
 int  link_pairSecondsLeft() { return link_pairing() ? (link_pairUntil - millis() + 999) / 1000 : 0; }
 void link_startPairing() { link_pairUntil = millis() + 60000UL; Serial.println("[LINK] pairing open for 60 s"); }
+void link_stopPairing() { link_pairUntil = 0; }
 void link_forgetKnob() {
   cfg.knobPaired = false; memset(cfg.knobMac, 0, 6); cfg.knobKey = 0;
   link_savePairing();
@@ -299,7 +340,18 @@ void dash_link_loop(DashControls& c, const DashData& d, const DashState& s) {
     while ((ku_state == KU_SEND || ku_state == KU_BEGIN) && millis() - t0 < 40);
   }
 
-  // a knob asked to pair
+  // a device asked to pair
+  if (link_pairNew && link_pairIsBlower) {
+    link_pairNew = false;
+    bl_paired = true; memcpy(bl_mac, link_pairMac, 6); bl_key = link_pairKey; bl_lastRx = millis(); bl_ver[0] = 0;
+    link_savePairing();
+    link_addPeer(bl_mac);
+    LinkHdr ack;
+    link_hdr(ack, LK_PAIR_ACK, link_seq++, bl_key);
+    esp_now_send(bl_mac, (uint8_t*)&ack, sizeof(ack));
+    Serial.printf("[LINK] paired with blower node %02X:%02X:%02X:%02X:%02X:%02X\n",
+                  bl_mac[0], bl_mac[1], bl_mac[2], bl_mac[3], bl_mac[4], bl_mac[5]);
+  }
   if (link_pairNew) {
     link_pairNew = false;
     Config n = cfg;
@@ -311,7 +363,6 @@ void dash_link_loop(DashControls& c, const DashData& d, const DashState& s) {
       LinkHdr ack;
       link_hdr(ack, LK_PAIR_ACK, link_seq++, cfg.knobKey);
       esp_now_send(cfg.knobMac, (uint8_t*)&ack, sizeof(ack));
-      link_pairUntil = 0;
       link_lastRx = millis();
       Serial.printf("[LINK] paired with knob %02X:%02X:%02X:%02X:%02X:%02X\n",
                     n.knobMac[0], n.knobMac[1], n.knobMac[2], n.knobMac[3], n.knobMac[4], n.knobMac[5]);
@@ -348,5 +399,6 @@ void dash_link_loop(DashControls& c, const DashData& d, const DashState& s) {
   st.bannerLvl = s.bannerLvl;
   strncpy(st.banner, s.banner ? s.banner : "", sizeof(st.banner) - 1);
   if (cfg.knobPaired) memcpy(st.knobMac, cfg.knobMac, 6);
+  if (bl_paired) memcpy(st.blowerMac, bl_mac, 6);
   esp_now_send(LINK_BCAST, (uint8_t*)&st, sizeof(st));
 }
