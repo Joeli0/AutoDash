@@ -89,14 +89,20 @@ void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
     case MODE_OFF:     out = 0; break;
     case MODE_DEFROST: out = 100; break;
     case MODE_MANUAL:  out = c.fanManual; break;
-    case MODE_AUTO:
-      if (!ok(d.cabF)) { out = 60; break; }                       // no cab sensor: fixed medium
+    case MODE_AUTO: {
+      static bool idle = false;                                    // blower off because the cab is warm enough
+      if (!ok(d.cabF)) { idle = false; out = 60; break; }          // no cab sensor: fixed medium
+      if (!cfg.autoOff) idle = false;
+      else if (d.cabF >= c.setF + cfg.autoOffAbove) idle = true;   // warm enough: off
+      else if (d.cabF <= c.setF) idle = false;                     // cooled to the set temp: back on
+      if (idle) { out = 0; break; }
       if (ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; break; } // no cold blast
       {
         float deficit = c.setF - d.cabF;                           // how far below setpoint
         out = deficit <= 0 ? cfg.fanMinPct : (int)(cfg.fanMinPct + deficit * 8);
       }
       break;
+    }
   }
   if (out > 0 && out < cfg.fanMinPct) out = cfg.fanMinPct;
   c.fanOut = constrain(out, 0, 100);

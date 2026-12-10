@@ -42,6 +42,7 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   e["runningVolts"] = c.runningVolts; e["stoppedVolts"] = c.stoppedVolts; e["runningPsi"] = c.runningPsi;
   JsonObject cl = doc["climate"].to<JsonObject>();
   cl["setpoint"] = c.setpointDefault; cl["fanMin"] = c.fanMinPct; cl["warmup"] = c.autoWarmupF;
+  cl["autoOff"] = c.autoOff; cl["autoOffAbove"] = c.autoOffAbove;
   JsonObject s = doc["system"].to<JsonObject>();
   s["repo"] = c.repo; s["name"] = c.deviceName;
 
@@ -200,6 +201,8 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
     if (!cl["setpoint"].isNull()) n.setpointDefault = cl["setpoint"].as<int>();
     if (!cl["fanMin"].isNull())   n.fanMinPct = cl["fanMin"].as<int>();
     CFG_NUM(cl, "warmup", autoWarmupF);
+    n.autoOff = cl["autoOff"] | n.autoOff;
+    CFG_NUM(cl, "autoOffAbove", autoOffAbove);
   }
   JsonObjectConst s = doc["system"];
   if (!s.isNull()) {
@@ -246,6 +249,7 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
   if (n.runningPsi < 0) { err = "Engine detection: oil pressure can't be negative"; return false; }
   if (n.setpointDefault < SETPOINT_MIN || n.setpointDefault > SETPOINT_MAX)
     { err = "Default set temperature must be " + String(SETPOINT_MIN) + "-" + String(SETPOINT_MAX) + " F"; return false; }
+  if (!(n.autoOffAbove >= 0.5f && n.autoOffAbove <= 10)) { err = "Auto blower off: degrees above set must be 0.5-10 F"; return false; }
   if (n.fanMinPct < 10 || n.fanMinPct > 60) { err = "Minimum blower speed must be 10-60 %"; return false; }
   if (n.autoWarmupF < 60 || n.autoWarmupF > 200) { err = "Auto warm-up temperature must be 60-200 F"; return false; }
   if (!cfg_validRepo(n.repo)) { err = "Update source must look like owner/repo"; return false; }

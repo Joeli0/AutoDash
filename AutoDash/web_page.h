@@ -389,7 +389,12 @@ function render() {
       section("Climate", null,
       el("div", { class: "grid" },
         num("Default set temperature", "climate.setpoint", 1, "°F"), num("Minimum blower speed", "climate.fanMin", 1, "%"),
-        num("Auto: hold blower low until coolant reaches", "climate.warmup", 1, "°F")))]],
+        num("Auto: hold blower low until coolant reaches", "climate.warmup", 1, "°F")),
+      el("label", { class: "check sub" }, el("input", { type: "checkbox", checked: cfg.climate.autoOff,
+        onchange: e => { cfg.climate.autoOff = e.target.checked; markDirty(); } }),
+        "Auto: turn the blower fully off when the cab gets warm enough"),
+      el("div", { class: "grid" }, num("Off when the cab is this much above the set temperature", "climate.autoOffAbove", 0.5, "°F")),
+      el("p", { class: "hint", text: "Without this, Auto never goes below the minimum blower speed. With it, the blower stops at the set temperature plus this amount and starts again (at minimum) once the cab cools back to the set temperature." }))]],
     ["settings", [
       section("System", "Update source: the GitHub repo the dash downloads firmware from. Only use repos you trust.",
       el("div", { class: "grid" },

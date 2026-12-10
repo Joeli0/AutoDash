@@ -61,6 +61,8 @@ struct Config {
   // climate
   int   setpointDefault, fanMinPct;
   float autoWarmupF;
+  bool  autoOff;                // Auto: blower fully off when the cab is warm enough
+  float autoOffAbove;           //   ...this many F over the set temperature (back on at the set temperature)
   // inputs / outputs
   bool     demo;                // show demo data on the dash instead of real sensors
   bool     busSwap;             // RS485 data pins the other way round (found by the bus test)
@@ -106,6 +108,7 @@ void cfg_defaults(Config& c) {
   c.fuelWarn = FUEL_WARN;   c.fuelCrit = FUEL_CRIT;
   c.runningVolts = RUNNING_VOLTS; c.stoppedVolts = STOPPED_VOLTS; c.runningPsi = RUNNING_PSI;
   c.setpointDefault = 70;   c.fanMinPct = FAN_MIN_PCT; c.autoWarmupF = AUTO_WARMUP_F;
+  c.autoOff = false;        c.autoOffAbove = 2;
   // I/O: nothing wired yet; sensible starting calibrations for common parts
   c.demo = true;
   c.cabAddr = 3;                   // SHT30 RS485 probe, moved off address 1 with the bus test
