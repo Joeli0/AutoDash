@@ -391,6 +391,13 @@ static void busDoScan() {
       d.ai    = mb_read(a, 4, 0, 8, v) == MB_OK;
       d.di    = mb_read(a, 2, 0, 8, v) == MB_OK;
       d.coils = mb_read(a, 1, 0, 8, v) == MB_OK;
+      if (!d.ai && !d.di && !d.coils && mb_read(a, 3, 0, 2, d.thv) == MB_OK) {   // answers only holding registers:
+        d.th = true;                                                          // treat it as the temp/humidity sensor
+        uint16_t r66 = 0;
+        int rr = mb_read(a, 3, TH_REG_ADDR, 1, &r66, 80);
+        Serial.printf("[BUS] address %d: holding registers only, raw %u %u, reg 0x66 = %u (%d)\n", a, d.thv[0], d.thv[1], r66, rr);
+        continue;
+      }
       Serial.printf("[BUS] address %d: ai=%d di=%d relays=%d (rx %d tx %d)\n", a, d.ai, d.di, d.coils, bus_rx, bus_tx);
     }
   }
