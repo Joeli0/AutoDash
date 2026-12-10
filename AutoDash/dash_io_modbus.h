@@ -5,6 +5,7 @@
    - gauges      : analog board channels (mV), turned into psi / F / V / % by each input's calibration
    - indicators  : digital inputs (relay board DI1-8), optionally inverted
    - switch tiles: relays (relay board coils 1-8)
+   - cab temp    : SHT30 RS485 temperature/humidity probe (cfg.cabAddr), read once a second
 
   The bus is shared one request at a time. io_service() is called every pass of
   loop() and does at most one short Modbus exchange per call, so the screen and
@@ -19,6 +20,8 @@
 #define IO_STALE_MS   1500     // a board that hasn't answered for this long = its readings are lost
 #define IO_REFRESH_MS 3000     // re-send each relay state this often (in case a board restarted)
 #define IO_GAP_MS     12       // quiet time between exchanges
+#define IO_CAB_MS     1000     // cab sensor read interval
+#define IO_CAB_STALE  5000     // no cab reading for this long = cab temp unknown
 
 // ---------------------------------------------------------------- live values (also shown on the web page)
 struct IoLive {
@@ -26,12 +29,17 @@ struct IoLive {
   bool  ok[IN_COUNT];
   bool  ind[6], indOk[6];
   bool  allOk;
+  float cabF, cabRh;
+  uint16_t cabRaw[2];
+  bool  cabOk;
 };
 static IoLive io_live;
 
 struct IoDev {
   uint8_t addr;
-  bool needAi, needDi;
+  bool needAi, needDi, needTh;
+  uint16_t th[2];
+  unsigned long thAt;
   uint16_t ai[8];
   uint8_t di;
   unsigned long aiAt, diAt;     // when last read OK (0 = never)
@@ -63,9 +71,11 @@ void io_rebuild() {
   io_devN = 0;
   for (int i = 0; i < IN_COUNT; i++) if (cfg.in[i].addr) io_add(cfg.in[i].addr)->needAi = true;
   for (int i = 0; i < 6; i++) if (cfg.indIn[i].addr) { IoDev* d = io_add(cfg.indIn[i].addr); if (d) d->needDi = true; }
+  if (cfg.cabAddr) { IoDev* d = io_add(cfg.cabAddr); if (d) d->needTh = true; }
   for (int i = 0; i < 8; i++) { io_swSent[i] = 255; io_swAt[i] = millis() - 60000UL; }   // "never tried": send right away
   memset(&io_live, 0, sizeof(io_live));
   for (int i = 0; i < IN_COUNT; i++) io_live.val[i] = io_live.mv[i] = io_live.ohm[i] = NAN;
+  io_live.cabF = io_live.cabRh = NAN;
   dash_simulation = cfg.demo;
   mb_open(cfg.busSwap ? 44 : 43, cfg.busSwap ? 43 : 44);
   Serial.printf("[IO] %s, %d board(s) to read\n", cfg.demo ? "demo data on dash" : "live sensors", io_devN);
@@ -119,6 +129,14 @@ static void io_compute() {
     io_live.indOk[i] = fresh;
     io_live.ind[i] = fresh && ((((d->di >> (cfg.indIn[i].ch - 1)) & 1) != 0) != cfg.indIn[i].invert);
   }
+  // cab sensor (not part of allOk: the dash runs fine without it, climate falls back to a fixed speed)
+  IoDev* c = cfg.cabAddr ? io_find(cfg.cabAddr) : nullptr;
+  float f = NAN, rh = NAN;
+  io_live.cabOk = c && c->thAt && now - c->thAt <= IO_CAB_STALE && th_convert(c->th, cfg.cabDiv, f, rh);
+  if (c && c->thAt) memcpy(io_live.cabRaw, c->th, sizeof(io_live.cabRaw));
+  if (!io_live.cabOk) { io_live.cabF = io_live.cabRh = NAN; return; }
+  io_live.cabF  = isnan(io_live.cabF)  ? f  : io_live.cabF * 0.8f + f * 0.2f;
+  io_live.cabRh = isnan(io_live.cabRh) ? rh : io_live.cabRh * 0.8f + rh * 0.2f;
 }
 
 // ---------------------------------------------------------------- demo data (no sensors needed)
@@ -148,8 +166,8 @@ void io_read(DashData& d) {
     *dst[i] = io_live.ok[i] ? io_live.val[i] : NAN;
   }
   for (int i = 0; i < 6; i++) d.ind[i] = io_live.ind[i];
-  d.cabF = NAN;                      // RS485 cab sensor comes in a later version
-  d.cabRh = NAN;
+  d.cabF = io_live.cabF;
+  d.cabRh = io_live.cabRh;
   d.ioOk = io_live.allOk;
 }
 
@@ -189,17 +207,21 @@ void io_service(const DashControls& c) {
     }
   }
   if (io_devN == 0) return;
-  // reads: each board's analog block, then its digital inputs
-  int slots = io_devN * 2;
+  // reads: each board's analog block, its digital inputs, then the cab sensor (once a second)
+  int slots = io_devN * 3;
+  static unsigned long cabTry = 0;
   for (int n = 0; n < slots; n++) {
     int s = (io_next + n) % slots;
-    IoDev& d = io_dev[s / 2];
-    bool ai = (s % 2) == 0;
-    if (ai ? !d.needAi : !d.needDi) continue;
+    IoDev& d = io_dev[s / 3];
+    int k = s % 3;
+    if (k == 0 && !d.needAi) continue;
+    if (k == 1 && !d.needDi) continue;
+    if (k == 2 && (!d.needTh || millis() - cabTry < IO_CAB_MS)) continue;
     io_next = (s + 1) % slots;
     uint16_t v[8];
-    if (ai) { if (mb_read(d.addr, 4, 0, 8, v, 80) == MB_OK) { memcpy(d.ai, v, sizeof(v)); d.aiAt = millis(); } }
-    else    { if (mb_read(d.addr, 2, 0, 8, v, 80) == MB_OK) { d.di = v[0]; d.diAt = millis(); } }
+    if (k == 0)      { if (mb_read(d.addr, 4, 0, 8, v, 80) == MB_OK) { memcpy(d.ai, v, sizeof(v)); d.aiAt = millis(); } }
+    else if (k == 1) { if (mb_read(d.addr, 2, 0, 8, v, 80) == MB_OK) { d.di = v[0]; d.diAt = millis(); } }
+    else             { cabTry = millis(); if (mb_read(d.addr, 3, 0, 2, v, 80) == MB_OK) { d.th[0] = v[0]; d.th[1] = v[1]; d.thAt = millis(); } }
     io_lastXfer = millis();
     return;
   }

@@ -107,10 +107,25 @@ static int mb_writeReg(uint8_t addr, uint16_t reg, uint16_t val) {
   return n ? MB_OK : MB_TIMEOUT;          // some boards answer from the new address; the rescan confirms
 }
 
+// ---------------------------------------------------------------- temperature/humidity sensor
+// SHT30 RS485 probe (Taidacent): holding registers 0 = temperature, 1 = humidity,
+// 0x66 = its own address (write it with function 06 to move it). Negative temps are two's complement.
+#define TH_REG_ADDR 0x66
+// div: 10 or 100; 0 = decide from the humidity (more than 100.0 at /10 means it must be /100)
+static bool th_convert(const uint16_t raw[2], uint8_t div, float& f, float& rh) {
+  int d = div ? div : (raw[1] > 1000 ? 100 : 10);
+  float c = (int16_t)raw[0] / (float)d;
+  rh = raw[1] / (float)d;
+  f = c * 9.0f / 5.0f + 32.0f;
+  return c > -50 && c < 100 && rh >= 0 && rh <= 100.5f;
+}
+
 // ---------------------------------------------------------------- bus state
 struct BusDev {
   uint8_t  addr;
   bool     ai, di, coils;        // what this board answered to
+  bool     th;                   // temperature/humidity sensor
+  uint16_t thv[2];
   uint16_t aiv[8];
   uint8_t  diBits, coilBits;
   uint8_t  fails;
@@ -135,6 +150,7 @@ static struct {
   lv_obj_t* aiLbl[BUS_MAX_DEV][8];
   lv_obj_t* diLbl[BUS_MAX_DEV][8];
   lv_obj_t* coilBtn[BUS_MAX_DEV][8];
+  lv_obj_t* thLbl[BUS_MAX_DEV][3];
 } bui;
 
 static void busStatus(const char* t, uint32_t color) {      // caller holds the lock
@@ -220,6 +236,7 @@ static void busBuildList() {
   memset(bui.aiLbl, 0, sizeof(bui.aiLbl));
   memset(bui.diLbl, 0, sizeof(bui.diLbl));
   memset(bui.coilBtn, 0, sizeof(bui.coilBtn));
+  memset(bui.thLbl, 0, sizeof(bui.thLbl));
   int cw = (ui.W - S(32) - S(48) - 7 * S(8)) / 8;
   for (int d = 0; d < bus_devCount; d++) {
     BusDev& v = bus_dev[d];
@@ -227,13 +244,19 @@ static void busBuildList() {
     lv_obj_set_width(c, lv_pct(100));
     lv_obj_set_height(c, LV_SIZE_CONTENT);
     char t[96];
-    snprintf(t, sizeof(t), "ADDRESS %d  -  %s%s%s", v.addr,
+    if (v.th) snprintf(t, sizeof(t), "ADDRESS %d  -  temperature / humidity sensor%s", v.addr, v.addr == cfg.cabAddr ? " (cab)" : "");
+    else snprintf(t, sizeof(t), "ADDRESS %d  -  %s%s%s", v.addr,
              v.ai ? "analog inputs  " : "", v.di ? "digital inputs  " : "", v.coils ? "relays" : "");
     lv_obj_t* hr = row(c, S(12));
     lv_obj_set_size(hr, lv_pct(100), S(48));
     lv_obj_t* cap = captionRow(hr, t);
     lv_obj_set_flex_grow(cap, 1);
     button(hr, "Change address", F_S, S(190), S(44), onBusAddr, (void*)(intptr_t)d);
+    if (v.th) {
+      lv_obj_t* r = row(c, S(8)); lv_obj_set_size(r, lv_pct(100), S(58));
+      const char* n[3] = { "Temperature", "Humidity", "Raw registers" };
+      for (int i = 0; i < 3; i++) bui.thLbl[d][i] = busCell(r, n[i], cw * 2 + S(8));
+    }
     if (v.ai) {
       lv_obj_t* r = row(c, S(8)); lv_obj_set_size(r, lv_pct(100), S(58));
       for (int i = 0; i < 8; i++) { char n[8]; snprintf(n, sizeof(n), "AI%d", i + 1); bui.aiLbl[d][i] = busCell(r, n, cw); }
@@ -258,7 +281,7 @@ static void busBuildList() {
       "No boards answered.\n"
       "- Check A goes to A+ and B goes to B-. If unsure, swap the two wires and scan again.\n"
       "- Both boards need power, and their grounds (-) joined.\n"
-      "- Boards ship at address 1, 9600 baud. Only one board at address 1 at a time.", F_S, C_MUTED);
+      "- Boards and the cab sensor ship at address 1, 9600 baud. Only one device at address 1 at a time.", F_S, C_MUTED);
     lv_obj_set_width(l, lv_pct(100));
     lv_label_set_long_mode(l, LV_LABEL_LONG_WRAP);
   }
@@ -269,7 +292,20 @@ static void busShowValues() {
   for (int d = 0; d < bus_devCount; d++) {
     BusDev& v = bus_dev[d];
     bool stale = v.fails >= 3;
-    char t[16];
+    char t[24];
+    if (v.th && bui.thLbl[d][0]) {
+      float f, rh;
+      bool ok = th_convert(v.thv, cfg.cabDiv, f, rh);
+      if (stale) { setText(bui.thLbl[d][0], "--"); setText(bui.thLbl[d][1], "--"); setText(bui.thLbl[d][2], "--"); }
+      else {
+        if (ok) snprintf(t, sizeof(t), "%.1f°F", f); else strcpy(t, "out of range");
+        setText(bui.thLbl[d][0], t);
+        if (ok) snprintf(t, sizeof(t), "%.0f%%", rh); else strcpy(t, "--");
+        setText(bui.thLbl[d][1], t);
+        snprintf(t, sizeof(t), "%u  /  %u", v.thv[0], v.thv[1]);
+        setText(bui.thLbl[d][2], t);
+      }
+    }
     for (int i = 0; i < 8; i++) {
       if (bui.aiLbl[d][i]) { if (stale) strcpy(t, "--"); else snprintf(t, sizeof(t), "%u", v.aiv[i]); setText(bui.aiLbl[d][i], t); }
       if (bui.diLbl[d][i]) {
@@ -320,7 +356,13 @@ static bool busProbe(uint8_t a) {                           // any reply, even a
   uint16_t v[8];
   int r = mb_read(a, 4, 0, 1, v, 60);
   if (r == MB_TIMEOUT) r = mb_read(a, 1, 0, 1, v, 60);
+  if (r == MB_TIMEOUT) r = mb_read(a, 3, 0, 1, v, 60);      // sensors that only answer holding registers
   return r == MB_OK || r == MB_EXCEPTION;
+}
+// The temp/humidity probe reports its own address in register 0x66.
+static bool busIsTh(uint8_t a) {
+  uint16_t v[2];
+  return mb_read(a, 3, TH_REG_ADDR, 1, v, 80) == MB_OK && v[0] == a;
 }
 
 static void busDoScan() {
@@ -340,6 +382,12 @@ static void busDoScan() {
       memset(&d, 0, sizeof(d));
       d.addr = a;
       uint16_t v[8];
+      d.th = busIsTh(a);
+      if (d.th) {
+        if (mb_read(a, 3, 0, 2, d.thv) != MB_OK) d.fails = 1;
+        Serial.printf("[BUS] address %d: temp/humidity sensor, raw %u %u (rx %d tx %d)\n", a, d.thv[0], d.thv[1], bus_rx, bus_tx);
+        continue;
+      }
       d.ai    = mb_read(a, 4, 0, 8, v) == MB_OK;
       d.di    = mb_read(a, 2, 0, 8, v) == MB_OK;
       d.coils = mb_read(a, 1, 0, 8, v) == MB_OK;
@@ -372,6 +420,7 @@ static void busPoll() {
     BusDev& d = bus_dev[i];
     bool ok = true;
     uint16_t v[8];
+    if (d.th)    { if (mb_read(d.addr, 3, 0, 2, d.thv) != MB_OK) ok = false; }
     if (d.ai)    { if (mb_read(d.addr, 4, 0, 8, d.aiv) != MB_OK) ok = false; }
     if (d.di)    { if (mb_read(d.addr, 2, 0, 8, v) == MB_OK) d.diBits = v[0]; else ok = false; }
     if (d.coils) { if (mb_read(d.addr, 1, 0, 8, v) == MB_OK) d.coilBits = v[0]; else ok = false; }
@@ -419,7 +468,7 @@ void dash_bus_loop() {
   if (r == BUS_SETADDR && bus_reqDev < bus_devCount) {
     uint8_t from = bus_dev[bus_reqDev].addr;
     int to = bus_reqAddr;
-    mb_writeReg(from, 0x4000, (uint16_t)to);
+    mb_writeReg(from, bus_dev[bus_reqDev].th ? TH_REG_ADDR : 0x4000, (uint16_t)to);   // sensor vs Waveshare board
     Serial.printf("[BUS] address %d -> %d\n", from, to);
     delay(300);
     busDoScan();                                            // shows whether it took
@@ -427,7 +476,7 @@ void dash_bus_loop() {
     char t[96];
     bool ok = false;
     for (int i = 0; i < bus_devCount; i++) if (bus_dev[i].addr == to) ok = true;
-    snprintf(t, sizeof(t), ok ? "Board is now at address %d. Update web setup if it was in use." : "Address %d didn't show up - try power-cycling the board, then Scan.", to);
+    snprintf(t, sizeof(t), ok ? "Now at address %d. Update web setup if it was in use." : "Address %d didn't show up - try power-cycling the board, then Scan.", to);
     busStatus(t, ok ? C_GREEN : C_AMBER);
     DASH_UNLOCK();
     bus_lastPoll = 0;

@@ -48,6 +48,8 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   JsonObject io = doc["io"].to<JsonObject>();
   io["demo"] = c.demo;
   io["busSwap"] = c.busSwap;
+  JsonObject cab = io["cab"].to<JsonObject>();
+  cab["addr"] = c.cabAddr; cab["div"] = c.cabDiv;
   JsonObject ins = io["inputs"].to<JsonObject>();
   for (int i = 0; i < IN_COUNT; i++) {
     const InputCfg& x = c.in[i];
@@ -209,6 +211,13 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
   if (!io.isNull()) {
     n.demo = io["demo"] | n.demo;
     n.busSwap = io["busSwap"] | n.busSwap;
+    JsonObjectConst cab = io["cab"];
+    if (!cab.isNull()) {
+      int a = cab["addr"] | (int)n.cabAddr, dv = cab["div"] | (int)n.cabDiv;
+      if (a < 0 || a > 247) { err = "Cab sensor: address must be 0-247 (0 = none)"; return false; }
+      if (dv != 0 && dv != 10 && dv != 100) { err = "Cab sensor: scale must be auto, 10 or 100"; return false; }
+      n.cabAddr = a; n.cabDiv = dv;
+    }
     const char* names[IN_COUNT] = { "Oil", "Coolant", "Battery", "Fuel" };
     for (int i = 0; i < IN_COUNT; i++)
       if (!cfg_input(io["inputs"][GAUGE_IN_KEYS[i]], n.in[i], names[i], err)) return false;

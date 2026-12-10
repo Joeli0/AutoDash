@@ -297,6 +297,14 @@ function ioPane() {
         "Show demo data on the dash (turn off once your sensors are set up)"),
       el("p", { class: "hint sub", text: "Real channels are read either way, so you can calibrate below while demo data is on. Relays are only switched when demo data is off." })),
     ...GAUGE_IN.map(gaugeInputSection),
+    section("Cab temperature sensor", "SHT30 RS485 probe on the bus. It ships at address 1: move it to 3 with the RS485 bus test (Change address) with only the sensor connected.",
+      el("div", { class: "grid" },
+        el("label", {}, "Sensor address (0 = none)", el("input", { type: "number", min: 0, max: 247, step: 1, value: cfg.io.cab.addr,
+          oninput: e => { cfg.io.cab.addr = parseInt(e.target.value) || 0; markDirty(); updateLive(); } })),
+        el("label", {}, "Reading scale", el("select", { onchange: e => { cfg.io.cab.div = +e.target.value; markDirty(); updateLive(); } },
+          ...[[0, "Automatic"], [10, "Divide by 10"], [100, "Divide by 100"]].map(([v, t]) =>
+            el("option", { value: v, selected: v === cfg.io.cab.div, text: t }))))),
+      el("div", { class: "liveline", id: "live-cab", text: "-" })),
     section("Indicator inputs", "Which digital input lights each indicator. 'Invert' for switches that connect to ground when on.", ind),
     section("Switch outputs", "Which relay each switch tile drives.", sw),
   ];
@@ -317,6 +325,13 @@ function updateLive() {
       c.val == null ? el("span", { style: "color:var(--red)", text: "fault: " + (c.why || "no value") })
                     : el("b", { text: c.val.toFixed(g.unit === "V" ? 2 : 1) + " " + g.unit }));
   });
+  const cb = document.getElementById("live-cab");
+  if (cb) {
+    const c = io?.cab;
+    if (!cfg.io.cab.addr) { cb.className = "liveline off"; cb.textContent = "No cab sensor. Auto climate runs the blower at a fixed speed."; }
+    else if (!c || c.f == null) { cb.className = "liveline bad"; cb.textContent = "No reading from address " + cfg.io.cab.addr + (c?.raw ? " (raw " + c.raw.join(" / ") + ")" : "") + ". Saved yet? Sensor powered and at that address?"; }
+    else { cb.className = "liveline"; cb.replaceChildren("Reading now: ", el("b", { text: c.f.toFixed(1) + " °F, " + c.rh + " % humidity" }), "  (raw " + c.raw.join(" / ") + ")"); }
+  }
   (io?.ind || []).forEach((v, i) => {
     const s = document.getElementById("ind-" + i); if (!s) return;
     const p = cfg.io.indicators[i];
