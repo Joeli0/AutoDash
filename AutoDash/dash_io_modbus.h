@@ -221,7 +221,7 @@ void io_service(const DashControls& c) {
     uint16_t v[8];
     if (k == 0)      { if (mb_read(d.addr, 4, 0, 8, v, 80) == MB_OK) { memcpy(d.ai, v, sizeof(v)); d.aiAt = millis(); } }
     else if (k == 1) { if (mb_read(d.addr, 2, 0, 8, v, 80) == MB_OK) { d.di = v[0]; d.diAt = millis(); } }
-    else             { cabTry = millis(); if (mb_read(d.addr, 3, 0, 2, v, 80) == MB_OK) { d.th[0] = v[0]; d.th[1] = v[1]; d.thAt = millis(); } }
+    else             { cabTry = millis(); delay(20); if (mb_read(d.addr, 3, 0, 2, v, 300) == MB_OK) { d.th[0] = v[0]; d.th[1] = v[1]; d.thAt = millis(); } }
     io_lastXfer = millis();
     return;
   }

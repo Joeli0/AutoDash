@@ -435,7 +435,13 @@ static void busPoll() {
     BusDev& d = bus_dev[i];
     bool ok = true;
     uint16_t v[8];
-    if (d.th)    { if (mb_read(d.addr, 3, 0, 2, d.thv) != MB_OK) ok = false; }
+    if (d.th) {                                             // slow little sensor: quiet bus first, longer wait, one retry
+      delay(30);
+      int r = mb_read(d.addr, 3, 0, 2, d.thv, 400);
+      if (r != MB_OK) { delay(50); r = mb_read(d.addr, 3, 0, 2, d.thv, 400); }
+      if (r != MB_OK) { ok = false; Serial.printf("[BUS] sensor %d no answer (%d)\n", d.addr, r); }
+      delay(30);
+    }
     if (d.ai)    { if (mb_read(d.addr, 4, 0, 8, d.aiv) != MB_OK) ok = false; }
     if (d.di)    { if (mb_read(d.addr, 2, 0, 8, v) == MB_OK) d.diBits = v[0]; else ok = false; }
     if (d.coils) { if (mb_read(d.addr, 1, 0, 8, v) == MB_OK) d.coilBits = v[0]; else ok = false; }
@@ -445,7 +451,13 @@ static void busPoll() {
   busShowValues();
   bool lost = false;
   for (int i = 0; i < bus_devCount; i++) lost |= bus_dev[i].fails >= 3;
-  if (lost) busStatus("A board stopped answering (shown as --). Check its wiring and power.", C_AMBER);
+  if (lost) {
+    char t[96]; int n = 0;
+    n += snprintf(t, sizeof(t), "Stopped answering:");
+    for (int i = 0; i < bus_devCount && n < (int)sizeof(t) - 6; i++) if (bus_dev[i].fails >= 3) n += snprintf(t + n, sizeof(t) - n, " %d", bus_dev[i].addr);
+    snprintf(t + n, sizeof(t) - n, " (shown as --)");
+    busStatus(t, C_AMBER);
+  }
   DASH_UNLOCK();
 }
 
