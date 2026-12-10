@@ -349,6 +349,14 @@ static void busBuildScreen() {                              // caller holds the 
   lv_obj_set_flex_flow(bui.list, LV_FLEX_FLOW_COLUMN);
   lv_obj_set_style_pad_row(bui.list, S(10), 0);
   lv_obj_add_flag(bui.list, LV_OBJ_FLAG_SCROLLABLE);
+  lv_obj_add_flag(bui.list, LV_OBJ_FLAG_CLICKABLE);             // so a drag anywhere on the list scrolls it
+  lv_obj_set_scroll_dir(bui.list, LV_DIR_VER);
+  lv_obj_set_scrollbar_mode(bui.list, LV_SCROLLBAR_MODE_ON);    // shows there's more below
+  lv_obj_set_style_pad_right(bui.list, S(10), 0);
+  lv_obj_set_style_pad_bottom(bui.list, S(20), 0);
+  lv_obj_set_style_bg_color(bui.list, C(C_MUTED), LV_PART_SCROLLBAR);
+  lv_obj_set_style_bg_opa(bui.list, LV_OPA_70, LV_PART_SCROLLBAR);
+  lv_obj_set_style_width(bui.list, S(6), LV_PART_SCROLLBAR);
 }
 
 // ---------------------------------------------------------------- scan + poll (main loop)
