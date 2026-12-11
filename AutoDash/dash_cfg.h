@@ -46,6 +46,23 @@ struct InputCfg {
 };
 struct PinCfg { uint8_t addr, ch; bool invert; };   // digital input or relay output
 
+// ---- warnings: per sensor, up to ALERT_MAX "below/above X -> colour (+ banner)" rules
+#define ALERT_SENSORS 5          // oil, coolant, volts, fuel, cab temp
+#define ALERT_MAX     4
+#define ALERT_COLORS  7
+static const char*    ALERT_KEYS[ALERT_SENSORS]        = { "oil", "coolant", "volts", "fuel", "cab" };
+static const char*    ALERT_COLOR_NAMES[ALERT_COLORS]  = { "red", "orange", "amber", "green", "blue", "purple", "white" };
+static const uint32_t ALERT_COLOR_HEX[ALERT_COLORS]    = { 0xEF4444, 0xF97316, 0xF5B301, 0x4ADE80, 0x60A5FA, 0xC084FC, 0xE5E7EB };
+enum { AC_RED, AC_ORANGE, AC_AMBER, AC_GREEN, AC_BLUE, AC_PURPLE, AC_WHITE };
+struct AlertRule {
+  bool    above;      // false: value below val, true: value above val
+  float   val;
+  uint8_t color;      // ALERT_COLOR_*
+  uint8_t banner;     // 0 colour only, 1 warning banner, 2 alarm banner (flashing red)
+  bool    run;        // only while the engine is running
+  char    text[20];   // banner text ("" = automatic)
+};
+
 struct Config {
   SwitchCfg sw[8];
   IndCfg    ind[6];
@@ -56,6 +73,8 @@ struct Config {
   float oilAlarm, oilWarn;
   float tempCold, tempWarn, tempAlarm;
   float fuelWarn, fuelCrit;
+  AlertRule alert[ALERT_SENSORS][ALERT_MAX];   // replaces the fixed limits above (kept to convert old settings)
+  uint8_t   alertN[ALERT_SENSORS];
   // engine-running detection
   float runningVolts, stoppedVolts, runningPsi;
   // climate
@@ -89,6 +108,7 @@ static void cfg_copyStr(char* dst, size_t n, const char* src) {
   dst[n - 1] = 0;
 }
 
+static void cfg_alertsFromLimits(Config& c);
 void cfg_defaults(Config& c) {
   memset(&c, 0, sizeof(c));
   for (int i = 0; i < 8; i++) {
@@ -133,4 +153,27 @@ void cfg_defaults(Config& c) {
 
   cfg_copyStr(c.repo, sizeof(c.repo), OTA_REPO);
   cfg_copyStr(c.deviceName, sizeof(c.deviceName), "autodash");
+  cfg_alertsFromLimits(c);
+}
+
+static void alertAdd(Config& c, int sn, bool above, float v, uint8_t col, uint8_t banner, bool run, const char* text) {
+  if (c.alertN[sn] >= ALERT_MAX) return;
+  AlertRule& r = c.alert[sn][c.alertN[sn]++];
+  r.above = above; r.val = v; r.color = col; r.banner = banner; r.run = run;
+  strncpy(r.text, text ? text : "", sizeof(r.text) - 1); r.text[sizeof(r.text) - 1] = 0;
+}
+// Warning rules that behave like the old fixed limits (used for defaults and to convert old settings).
+static void cfg_alertsFromLimits(Config& c) {
+  memset(c.alert, 0, sizeof(c.alert)); memset(c.alertN, 0, sizeof(c.alertN));
+  alertAdd(c, 0, false, c.oilAlarm, AC_RED, 2, true, "LOW OIL PRESSURE");
+  alertAdd(c, 0, false, c.oilWarn, AC_AMBER, 0, true, "");
+  alertAdd(c, 1, true, c.tempAlarm, AC_RED, 2, false, "ENGINE OVERHEAT");
+  alertAdd(c, 1, true, c.tempWarn, AC_AMBER, 1, false, "TEMP HIGH");
+  alertAdd(c, 1, false, c.tempCold, AC_BLUE, 0, false, "");
+  alertAdd(c, 2, false, c.voltCrit, AC_RED, 2, false, "LOW VOLTAGE");
+  alertAdd(c, 2, false, c.notCharging, AC_AMBER, 1, true, "NOT CHARGING");
+  alertAdd(c, 2, false, c.voltLow, AC_AMBER, 0, false, "");
+  alertAdd(c, 2, true, c.voltHigh, AC_AMBER, 1, false, "OVERCHARGING");
+  alertAdd(c, 3, false, c.fuelCrit, AC_RED, 1, false, "LOW FUEL");
+  alertAdd(c, 3, false, c.fuelWarn, AC_AMBER, 1, false, "LOW FUEL");
 }

@@ -48,7 +48,7 @@
 // ===================== UI STATE =====================
 enum Page { PG_ENGINE, PG_CLIMATE, PG_SWITCHES, PG_SETTINGS };
 
-struct UiGauge { lv_obj_t* arc; lv_obj_t* val; float mn, mx; int dec; Lvl last; char text[12]; };
+struct UiGauge { lv_obj_t* arc; lv_obj_t* val; float mn, mx; int dec; uint32_t last; char text[12]; };
 
 static struct {
   int W, H, top;
@@ -251,7 +251,7 @@ static void buildTopBar(lv_obj_t* scr) {
 static UiGauge makeGauge(lv_obj_t* parent, int size, const char* name, const char* units,
                          float mn, float mx, int dec) {
   UiGauge g = {};
-  g.mn = mn; g.mx = mx; g.dec = dec; g.last = (Lvl)255;
+  g.mn = mn; g.mx = mx; g.dec = dec; g.last = 0xFFFFFFFF;
   lv_obj_t* c = col(parent, 0);
   lv_obj_set_size(c, size, LV_SIZE_CONTENT);
   lv_obj_set_flex_align(c, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
@@ -807,7 +807,7 @@ void dash_ui_applyConfig() {
   float mn[3] = { cfg.oilMin, cfg.coolMin, cfg.voltMin }, mx[3] = { cfg.oilMax, cfg.coolMax, cfg.voltMax };
   for (int i = 0; i < 4; i++) {
     if (i < 3) { ui.g[i].mn = mn[i]; ui.g[i].mx = mx[i]; }
-    ui.g[i].last = (Lvl)255; ui.g[i].text[0] = 0;      // force a redraw
+    ui.g[i].last = 0xFFFFFFFF; ui.g[i].text[0] = 0;      // force a redraw
   }
   for (int i = 0; i < 6; i++) {
     lv_label_set_text(ui.indLbl[i], cfg.ind[i].label);   // exactly what's typed in web setup
@@ -872,7 +872,7 @@ void dash_ui_setup(DashControls* ctl) {
 }
 
 // ===================== PUBLIC: UPDATE (call ~10x/sec) =====================
-static void setGauge(UiGauge& g, float v, Lvl l) {
+static void setGauge(UiGauge& g, float v, Lvl l, uint32_t warnCol) {
   char buf[12];
   if (l == L_FAULT || isnan(v)) strcpy(buf, "---");
   else snprintf(buf, sizeof(buf), "%.*f", g.dec, v);
@@ -880,10 +880,11 @@ static void setGauge(UiGauge& g, float v, Lvl l) {
     float f = constrain((v - g.mn) / (g.mx - g.mn), 0.0f, 1.0f);
     lv_arc_set_value(g.arc, (int)(f * 1000));
   } else lv_arc_set_value(g.arc, 0);
-  if (l != g.last) {
-    lv_obj_set_style_arc_color(g.arc, C(lvlColor(l)), LV_PART_INDICATOR);
-    lv_obj_set_style_text_color(g.val, C(lvlColor(l)), 0);
-    g.last = l;
+  uint32_t col = (l == L_OK && warnCol) ? warnCol : lvlColor(l);   // a matching warning's colour wins
+  if (col != g.last) {
+    lv_obj_set_style_arc_color(g.arc, C(col), LV_PART_INDICATOR);
+    lv_obj_set_style_text_color(g.val, C(col), 0);
+    g.last = col;
   }
   if (strcmp(buf, g.text) != 0) { lv_label_set_text(g.val, buf); strcpy(g.text, buf); }
 }
@@ -913,10 +914,10 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   if (badgeKey) setText(ui.badgeLbl, s.banner);
 
   // engine
-  setGauge(ui.g[0], d.oilPsi, s.oil);
-  setGauge(ui.g[1], d.coolantF, s.coolant);
-  setGauge(ui.g[2], d.volts, s.volts);
-  setGauge(ui.g[3], d.fuelPct, s.fuel);
+  setGauge(ui.g[0], d.oilPsi, s.lvl[0], s.col[0]);
+  setGauge(ui.g[1], d.coolantF, s.lvl[1], s.col[1]);
+  setGauge(ui.g[2], d.volts, s.lvl[2], s.col[2]);
+  setGauge(ui.g[3], d.fuelPct, s.lvl[3], s.col[3]);
   for (int i = 0; i < 6; i++) {
     if ((int8_t)d.ind[i] == ui.indLast[i]) continue;
     ui.indLast[i] = d.ind[i];
@@ -937,6 +938,15 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   setText(ui.bannerLbl, s.banner);
 
   // climate
+  {                                                    // cab temp turns the warning colour too
+    static uint32_t lastCab = 1;
+    uint32_t cc = s.col[4];
+    if (cc != lastCab) {
+      lastCab = cc;
+      lv_obj_set_style_text_color(ui.cabBig, C(cc ? cc : C_TEXT), 0);
+      lv_obj_set_style_text_color(ui.cabLbl, C(cc ? cc : C_MUTED), 0);
+    }
+  }
   if (isnan(d.cabF)) setText(ui.cabBig, "--°");
   else { snprintf(buf, sizeof(buf), "%.0f°", d.cabF); setText(ui.cabBig, buf); }
   if (isnan(d.cabRh)) setText(ui.rhLbl, "");

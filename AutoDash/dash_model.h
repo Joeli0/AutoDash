@@ -37,7 +37,10 @@ enum Lvl : uint8_t { L_OFF, L_COLD, L_OK, L_WARN, L_ALARM, L_FAULT };
 struct DashState {
   bool running = false;
   bool ioOk    = false;
-  Lvl oil = L_FAULT, coolant = L_FAULT, volts = L_FAULT, fuel = L_FAULT;
+  Lvl lvl[ALERT_SENSORS] = { L_FAULT, L_FAULT, L_FAULT, L_FAULT, L_OFF };   // oil, coolant, volts, fuel, cab: off/fault/ok
+  uint32_t col[ALERT_SENSORS] = {};           // colour from a matching warning (0 = normal)
+  uint8_t  alert[ALERT_SENSORS] = {};         // banner level of that warning (0 none, 1 warning, 2 alarm)
+  const char* alertText[ALERT_SENSORS] = {};
   uint8_t bannerLvl = 0;          // 0 normal, 1 warning, 2 alarm
   const char* banner = "ENGINE OFF";
 };
@@ -58,29 +61,40 @@ void dash_evaluate(const DashData& d, DashState& s) {
 
   s.ioOk = d.ioOk;
 
-  s.oil = !d.fitted[0] ? L_OFF : !ok(d.oilPsi) ? L_FAULT : !s.running ? L_OFF
-        : d.oilPsi < cfg.oilAlarm ? L_ALARM : d.oilPsi < cfg.oilWarn ? L_WARN : L_OK;
-  s.coolant = !d.fitted[1] ? L_OFF : !ok(d.coolantF) ? L_FAULT : d.coolantF >= cfg.tempAlarm ? L_ALARM
-            : d.coolantF >= cfg.tempWarn ? L_WARN : d.coolantF < cfg.tempCold ? L_COLD : L_OK;
-  s.volts = !d.fitted[2] ? L_OFF : !ok(d.volts) ? L_FAULT : d.volts < cfg.voltCrit ? L_ALARM
-          : (d.volts < cfg.voltLow || d.volts > cfg.voltHigh) ? L_WARN : L_OK;
-  s.fuel = !d.fitted[3] ? L_OFF : !ok(d.fuelPct) ? L_FAULT : d.fuelPct <= cfg.fuelCrit ? L_ALARM
-         : d.fuelPct <= cfg.fuelWarn ? L_WARN : L_OK;
+  static const char* AUTO_TEXT[ALERT_SENSORS][2] = {
+    { "OIL PRESSURE LOW", "OIL PRESSURE HIGH" }, { "COOLANT LOW", "COOLANT HIGH" },
+    { "BATTERY LOW", "BATTERY HIGH" }, { "FUEL LOW", "FUEL HIGH" }, { "CAB COLD", "CAB HOT" } };
+  const float val[ALERT_SENSORS] = { d.oilPsi, d.coolantF, d.volts, d.fuelPct, d.cabF };
+  const bool fit[ALERT_SENSORS]  = { d.fitted[0], d.fitted[1], d.fitted[2], d.fitted[3], cfg.cabAddr != 0 };
+  for (int i = 0; i < ALERT_SENSORS; i++) {
+    s.col[i] = 0; s.alert[i] = 0; s.alertText[i] = nullptr;
+    s.lvl[i] = !fit[i] ? L_OFF : !ok(val[i]) ? L_FAULT : L_OK;
+    if (s.lvl[i] != L_OK) continue;
+    int best = -1;                                   // the most serious matching warning; then the most extreme
+    for (int k = 0; k < cfg.alertN[i]; k++) {
+      const AlertRule& r = cfg.alert[i][k];
+      if (r.run && !s.running) continue;
+      if (!(r.above ? val[i] > r.val : val[i] < r.val)) continue;
+      if (best < 0) { best = k; continue; }
+      const AlertRule& b = cfg.alert[i][best];
+      if (r.banner > b.banner || (r.banner == b.banner && (r.above ? r.val > b.val : r.val < b.val))) best = k;
+    }
+    if (best < 0) continue;
+    const AlertRule& r = cfg.alert[i][best];
+    s.col[i] = ALERT_COLOR_HEX[r.color];
+    s.alert[i] = r.banner;
+    s.alertText[i] = r.text[0] ? r.text : AUTO_TEXT[i][r.above ? 1 : 0];
+  }
 
-  // banner, highest priority first
-  if (!d.ioOk)                                  { s.bannerLvl = 1; s.banner = "NO SENSOR DATA"; }
-  else if (s.oil == L_ALARM)                    { s.bannerLvl = 2; s.banner = "LOW OIL PRESSURE"; }
-  else if (s.coolant == L_ALARM)                { s.bannerLvl = 2; s.banner = "ENGINE OVERHEAT"; }
-  else if (s.volts == L_ALARM)                  { s.bannerLvl = 2; s.banner = "LOW VOLTAGE"; }
-  else if (s.volts == L_FAULT)                  { s.bannerLvl = 1; s.banner = "CHECK VOLTAGE WIRE"; }
-  else if (s.oil == L_FAULT)                    { s.bannerLvl = 1; s.banner = "CHECK OIL SENSOR"; }
-  else if (s.coolant == L_FAULT)                { s.bannerLvl = 1; s.banner = "CHECK TEMP SENSOR"; }
-  else if (s.fuel == L_FAULT)                   { s.bannerLvl = 1; s.banner = "CHECK FUEL SENDER"; }
-  else if (s.coolant == L_WARN)                 { s.bannerLvl = 1; s.banner = "TEMP HIGH"; }
-  else if (s.fuel == L_WARN || s.fuel == L_ALARM) { s.bannerLvl = 1; s.banner = "LOW FUEL"; }
-  else if (s.running && ok(d.volts) && d.volts < cfg.notCharging) { s.bannerLvl = 1; s.banner = "NOT CHARGING"; }
-  else if (ok(d.volts) && d.volts > cfg.voltHigh)                { s.bannerLvl = 1; s.banner = "OVERCHARGING"; }
-  else                                          { s.bannerLvl = 0; s.banner = s.running ? "RUNNING" : "ENGINE OFF"; }
+  // banner: alarms, then sensor faults, then warnings
+  s.bannerLvl = 0; s.banner = s.running ? "RUNNING" : "ENGINE OFF";
+  if (!d.ioOk) { s.bannerLvl = 1; s.banner = "NO SENSOR DATA"; return; }
+  for (int i = 0; i < ALERT_SENSORS; i++) if (s.alert[i] == 2) { s.bannerLvl = 2; s.banner = s.alertText[i]; return; }
+  static const int faultOrder[4] = { 2, 0, 1, 3 };
+  static const char* faultText[4] = { "CHECK OIL SENSOR", "CHECK TEMP SENSOR", "CHECK VOLTAGE WIRE", "CHECK FUEL SENDER" };
+  for (int k = 0; k < 4; k++) { int i = faultOrder[k]; if (s.lvl[i] == L_FAULT) { s.bannerLvl = 1; s.banner = faultText[i]; return; } }
+  for (int i = 0; i < ALERT_SENSORS; i++) if (s.alert[i] == 1) { s.bannerLvl = 1; s.banner = s.alertText[i]; return; }
+}
 }
 
 // ---------- climate logic: works out the blower % ----------

@@ -59,6 +59,10 @@ button:disabled{opacity:.5;cursor:default}
 .sub{margin-top:12px}
 .sub h3{font-size:14px;color:var(--muted);margin:0 0 8px;font-weight:600}
 .trow{display:grid;grid-template-columns:1fr 1fr auto auto;gap:8px;align-items:end;margin-bottom:8px}
+.arow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;padding:10px 0;border-bottom:1px solid var(--line)}
+.arow label{flex:1 1 120px}.arow label.check{flex:0 0 auto;padding-bottom:10px}
+.colsel{display:flex;align-items:center;gap:8px}.colsel select{flex:1}
+.swatch{width:18px;height:18px;border-radius:50%;flex:0 0 auto;border:1px solid var(--line)}
 .iorow{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:end;padding:8px 0;border-top:1px solid var(--line)}
 .iorow:first-of-type{border-top:0}
 .iorow .name{flex:1 1 140px;font-weight:600;padding-bottom:10px}
@@ -233,6 +237,45 @@ function onum(text, obj, key, step) {
     oninput: e => { obj[key] = parseFloat(e.target.value); markDirty(); updateLive(); } }));
 }
 
+const ALERT_COLORS = [["red", "#EF4444"], ["orange", "#F97316"], ["amber", "#F5B301"], ["green", "#4ADE80"],
+                      ["blue", "#60A5FA"], ["purple", "#C084FC"], ["white", "#E5E7EB"]];
+const ALERT_SENSORS = [
+  { key: "oil", name: "Oil pressure", unit: "psi", step: 1 }, { key: "coolant", name: "Coolant temperature", unit: "°F", step: 1 },
+  { key: "volts", name: "Battery voltage", unit: "V", step: 0.1 }, { key: "fuel", name: "Fuel level", unit: "%", step: 1 },
+  { key: "cab", name: "Cab temperature", unit: "°F", step: 1 }];
+function alertSection(g) {
+  cfg.alerts = cfg.alerts || {};
+  const list = cfg.alerts[g.key] = cfg.alerts[g.key] || [];
+  const body = el("div");
+  const draw = () => {
+    body.replaceChildren();
+    if (!list.length) body.append(el("p", { class: "hint", text: "No warnings: the gauge always shows its normal colour." }));
+    list.forEach((r, k) => {
+      const dot = el("span", { class: "swatch" });
+      const paint = () => dot.style.background = (ALERT_COLORS.find(c => c[0] === r.color) || ALERT_COLORS[2])[1];
+      paint();
+      body.append(el("div", { class: "arow" },
+        el("label", {}, "When", el("select", { onchange: e => { r.above = e.target.value === "1"; markDirty(); } },
+          el("option", { value: "0", selected: !r.above, text: "below" }), el("option", { value: "1", selected: r.above, text: "above" }))),
+        el("label", {}, g.unit, el("input", { type: "number", step: g.step, value: r.val,
+          oninput: e => { r.val = parseFloat(e.target.value); markDirty(); } })),
+        el("label", {}, "Colour", el("span", { class: "colsel" }, dot, el("select", { onchange: e => { r.color = e.target.value; paint(); markDirty(); } },
+          ...ALERT_COLORS.map(([c]) => el("option", { value: c, selected: c === r.color, text: c }))))),
+        el("label", {}, "Banner", el("select", { onchange: e => { r.banner = +e.target.value; markDirty(); } },
+          ...[[0, "None (colour only)"], [1, "Warning"], [2, "Alarm (flashing red)"]].map(([v, t]) =>
+            el("option", { value: v, selected: v === r.banner, text: t })))),
+        el("label", {}, "Banner text", el("input", { type: "text", maxlength: 19, placeholder: "automatic", value: r.text || "",
+          oninput: e => { r.text = e.target.value.toUpperCase(); markDirty(); } })),
+        el("label", { class: "check" }, el("input", { type: "checkbox", checked: r.run,
+          onchange: e => { r.run = e.target.checked; markDirty(); } }), "Only with engine running"),
+        el("button", { type: "button", class: "small", text: "Remove", onclick: () => { list.splice(k, 1); draw(); markDirty(); } })));
+    });
+    body.append(el("button", { type: "button", class: "small", text: "Add warning", disabled: list.length >= 4,
+      onclick: () => { list.push({ above: g.key === "coolant" || g.key === "cab", val: 0, color: "amber", banner: 1, run: g.key === "oil", text: "" }); draw(); markDirty(); } }));
+  };
+  draw();
+  return section(g.name + " warnings", "Up to 4. When more than one matches, the one with the strongest banner wins, then the most extreme value.", body);
+}
 function gaugeInputSection(g, idx) {
   const x = cfg.io.inputs[g.key];
   const body = el("div");
@@ -384,14 +427,7 @@ function render() {
     ["indicators", [
       section("Indicator lights", "Names and colors of the 6 indicator lights on the engine page. Shown exactly as typed, e.g. \"<< Left\" or \"Right >>\".", ind)]],
     ["gauges", [
-      section("Warning limits", "When gauges turn yellow (warning) or red and flash (alarm).",
-      el("div", { class: "grid" },
-        num("Oil alarm below", "limits.oilAlarm", 1, "psi"), num("Oil warning below", "limits.oilWarn", 1, "psi"),
-        num("Coolant cold below", "limits.tempCold", 1, "°F"), num("Coolant warning at", "limits.tempWarn", 1, "°F"),
-        num("Coolant alarm at", "limits.tempAlarm", 1, "°F"),
-        num("Battery critical below", "limits.voltCrit", 0.1, "V"), num("Battery low below", "limits.voltLow", 0.1, "V"),
-        num("Battery high above", "limits.voltHigh", 0.1, "V"), num("'Not charging' below", "limits.notCharging", 0.1, "V"),
-        num("Fuel warning at", "limits.fuelWarn", 1, "%"), num("Fuel critical at", "limits.fuelCrit", 1, "%"))),
+      ...ALERT_SENSORS.map(alertSection),
       section("Gauge ranges", "Start and end of each gauge's arc.",
       el("div", { class: "grid" },
         num("Oil min", "gauges.oil.min", 1, "psi"), num("Oil max", "gauges.oil.max", 1, "psi"),

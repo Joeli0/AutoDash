@@ -38,6 +38,16 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   l["oilAlarm"] = c.oilAlarm; l["oilWarn"] = c.oilWarn;
   l["tempCold"] = c.tempCold; l["tempWarn"] = c.tempWarn; l["tempAlarm"] = c.tempAlarm;
   l["fuelWarn"] = c.fuelWarn; l["fuelCrit"] = c.fuelCrit;
+  JsonObject al = doc["alerts"].to<JsonObject>();
+  for (int sn = 0; sn < ALERT_SENSORS; sn++) {
+    JsonArray a = al[ALERT_KEYS[sn]].to<JsonArray>();
+    for (int k = 0; k < c.alertN[sn]; k++) {
+      const AlertRule& r = c.alert[sn][k];
+      JsonObject o = a.add<JsonObject>();
+      o["above"] = r.above; o["val"] = r.val; o["color"] = ALERT_COLOR_NAMES[r.color];
+      o["banner"] = r.banner; o["run"] = r.run; o["text"] = r.text;
+    }
+  }
   JsonObject e = doc["engine"].to<JsonObject>();
   e["runningVolts"] = c.runningVolts; e["stoppedVolts"] = c.stoppedVolts; e["runningPsi"] = c.runningPsi;
   JsonObject cl = doc["climate"].to<JsonObject>();
@@ -194,6 +204,33 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
     CFG_NUM(l, "tempCold", tempCold); CFG_NUM(l, "tempWarn", tempWarn); CFG_NUM(l, "tempAlarm", tempAlarm);
     CFG_NUM(l, "fuelWarn", fuelWarn); CFG_NUM(l, "fuelCrit", fuelCrit);
   }
+  JsonObjectConst al = doc["alerts"];
+  if (!al.isNull()) {
+    static const char* names[ALERT_SENSORS] = { "Oil", "Coolant", "Battery", "Fuel", "Cab temp" };
+    for (int sn = 0; sn < ALERT_SENSORS; sn++) {
+      JsonArrayConst a = al[ALERT_KEYS[sn]];
+      if (a.isNull()) continue;
+      if (a.size() > ALERT_MAX) { err = String(names[sn]) + ": at most " + ALERT_MAX + " warnings"; return false; }
+      n.alertN[sn] = 0;
+      for (JsonObjectConst o : a) {
+        AlertRule& r = n.alert[sn][n.alertN[sn]++];
+        memset(&r, 0, sizeof(r));
+        r.above = o["above"] | false;
+        if (o["val"].isNull() || isnan(o["val"].as<float>())) { err = String(names[sn]) + ": a warning has no value"; return false; }
+        r.val = o["val"].as<float>();
+        const char* col = o["color"] | "amber";
+        int found = -1;
+        for (int k = 0; k < ALERT_COLORS; k++) if (strcmp(col, ALERT_COLOR_NAMES[k]) == 0) found = k;
+        if (found < 0) { err = String(names[sn]) + ": unknown colour " + col; return false; }
+        r.color = found;
+        int b = o["banner"] | 0;
+        if (b < 0 || b > 2) { err = String(names[sn]) + ": banner must be 0-2"; return false; }
+        r.banner = b;
+        r.run = o["run"] | false;
+        cfg_copyStr(r.text, sizeof(r.text), o["text"] | "");
+      }
+    }
+  } else if (!l.isNull()) cfg_alertsFromLimits(n);     // settings saved before warnings existed
   JsonObjectConst e = doc["engine"];
   if (!e.isNull()) {
     CFG_NUM(e, "runningVolts", runningVolts); CFG_NUM(e, "stoppedVolts", stoppedVolts); CFG_NUM(e, "runningPsi", runningPsi);
