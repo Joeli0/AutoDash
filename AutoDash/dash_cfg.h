@@ -67,7 +67,9 @@ struct Config {
   bool     demo;                // show demo data on the dash instead of real sensors
   bool     busSwap;             // RS485 data pins the other way round (found by the bus test)
   uint8_t  cabAddr;             // RS485 cab temperature/humidity sensor address (0 = none)
-  uint8_t  cabDiv;              // its readings divided by: 10, 100, or 0 = work it out from the humidity
+  uint8_t  cabDiv;
+  PinCfg   ref5v;               // analog channel watching the sensor 5V supply (addr 0 = not used)
+  bool     ref5vFix;            // use that reading as the pull-up supply for resistive senders              // its readings divided by: 10, 100, or 0 = work it out from the humidity
   InputCfg in[IN_COUNT];
   PinCfg   indIn[6];            // indicator lights <- digital inputs
   PinCfg   swOut[8];            // switch tiles -> relays
@@ -111,7 +113,8 @@ void cfg_defaults(Config& c) {
   c.autoOff = false;        c.autoOffAbove = 2;
   // I/O: nothing wired yet; sensible starting calibrations for common parts
   c.demo = true;
-  c.cabAddr = 3;                   // SHT30 RS485 probe, moved off address 1 with the bus test
+  c.cabAddr = 3;
+  c.ref5v.ch = 8; c.ref5vFix = true;                   // SHT30 RS485 probe, moved off address 1 with the bus test
   for (int i = 0; i < IN_COUNT; i++) { c.in[i].ch = i + 1; c.in[i].supplyMv = 5000; c.in[i].pullup = 100; }
   InputCfg& o = c.in[IN_OIL];      // 0.5-4.5 V, 0-100 psi pressure sensor
   o.kind = SK_LINEAR; o.mv1 = 500; o.val1 = 0; o.mv2 = 4500; o.val2 = 100; o.faultLowMv = 250; o.faultHighMv = 4800;

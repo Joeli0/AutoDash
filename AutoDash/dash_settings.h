@@ -51,6 +51,8 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   io["busSwap"] = c.busSwap;
   JsonObject cab = io["cab"].to<JsonObject>();
   cab["addr"] = c.cabAddr; cab["div"] = c.cabDiv;
+  JsonObject rf = io["ref5v"].to<JsonObject>();
+  rf["addr"] = c.ref5v.addr; rf["ch"] = c.ref5v.ch; rf["fix"] = c.ref5vFix;
   JsonObject ins = io["inputs"].to<JsonObject>();
   for (int i = 0; i < IN_COUNT; i++) {
     const InputCfg& x = c.in[i];
@@ -221,6 +223,8 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
       if (dv != 0 && dv != 10 && dv != 100) { err = "Cab sensor: scale must be auto, 10 or 100"; return false; }
       n.cabAddr = a; n.cabDiv = dv;
     }
+    if (!cfg_pin(io["ref5v"], n.ref5v, "5V supply monitor", err)) return false;
+    n.ref5vFix = io["ref5v"]["fix"] | n.ref5vFix;
     const char* names[IN_COUNT] = { "Oil", "Coolant", "Battery", "Fuel" };
     for (int i = 0; i < IN_COUNT; i++)
       if (!cfg_input(io["inputs"][GAUGE_IN_KEYS[i]], n.in[i], names[i], err)) return false;

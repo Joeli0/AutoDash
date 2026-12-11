@@ -206,8 +206,9 @@ function convert(x, mv) {
     if (x.mv1 === x.mv2) return { val: null, why: "the two points need different mV" };
     return { val: x.val1 + (mv - x.mv1) * (x.val2 - x.val1) / (x.mv2 - x.mv1) };
   }
-  if (mv >= x.supply - 1) return { val: null, why: "open circuit" };
-  const ohm = x.pullup * mv / (x.supply - mv);
+  const sup = (cfg.io.ref5v.fix && lastStatus?.io?.refMv != null) ? lastStatus.io.refMv : x.supply;
+  if (mv >= sup - 1) return { val: null, why: "open circuit" };
+  const ohm = x.pullup * mv / (sup - mv);
   const t = x.table.filter(r => r[0] != null && r[1] != null && !isNaN(r[0]) && !isNaN(r[1])).sort((a, b) => a[0] - b[0]);
   if (t.length < 2) return { val: null, ohm, why: "the table needs 2 or more rows" };
   let val = t[t.length - 1][1];
@@ -296,6 +297,12 @@ function ioPane() {
         onchange: e => { cfg.io.demo = e.target.checked; markDirty(); } }),
         "Show demo data on the dash (turn off once your sensors are set up)"),
       el("p", { class: "hint sub", text: "Real channels are read either way, so you can calibrate below while demo data is on. Relays are only switched when demo data is off." })),
+    section("5V sensor supply", "Wire the 5V rail to a spare analog channel (AI8) to watch it here. Readings outside 4-6 V are ignored.",
+      el("div", { class: "grid" }, addrInput(cfg.io.ref5v), chSelect("Analog channel", cfg.io.ref5v, "AI")),
+      el("label", { class: "check sub" }, el("input", { type: "checkbox", checked: cfg.io.ref5v.fix,
+        onchange: e => { cfg.io.ref5v.fix = e.target.checked; markDirty(); updateLive(); } }),
+        "Use the measured voltage for the coolant and fuel readings (instead of each sensor's 'pull-up supply')"),
+      el("div", { class: "liveline", id: "live-ref5v", text: "-" })),
     ...GAUGE_IN.map(gaugeInputSection),
     section("Cab temperature sensor", "SHT30 RS485 probe on the bus. It ships at address 1: move it to 3 with the RS485 bus test (Change address) with only the sensor connected.",
       el("div", { class: "grid" },
@@ -325,6 +332,13 @@ function updateLive() {
       c.val == null ? el("span", { style: "color:var(--red)", text: "fault: " + (c.why || "no value") })
                     : el("b", { text: c.val.toFixed(g.unit === "V" ? 2 : 1) + " " + g.unit }));
   });
+  const rb = document.getElementById("live-ref5v");
+  if (rb) {
+    const r = cfg.io.ref5v;
+    if (!r.addr) { rb.className = "liveline off"; rb.textContent = "Not monitored (board address 0). Coolant and fuel use each sensor's 'pull-up supply' value."; }
+    else if (io?.refMv == null) { rb.className = "liveline bad"; rb.textContent = "No reading between 4 and 6 V on board " + r.addr + " AI" + r.ch + ". Saved yet? 5V wired to that channel?"; }
+    else { rb.className = "liveline"; rb.replaceChildren("Reading now: ", el("b", { text: (io.refMv / 1000).toFixed(3) + " V" }), r.fix ? "  (used for coolant and fuel)" : ""); }
+  }
   const cb = document.getElementById("live-cab");
   if (cb) {
     const c = io?.cab;

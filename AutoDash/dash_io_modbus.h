@@ -30,6 +30,7 @@ struct IoLive {
   bool  ind[6], indOk[6];
   bool  allOk;
   float cabF, cabRh;
+  float refMv;                  // measured sensor 5V supply (NAN = not monitored / no reading)
   uint16_t cabRaw[2];
   bool  cabOk;
 };
@@ -72,10 +73,11 @@ void io_rebuild() {
   for (int i = 0; i < IN_COUNT; i++) if (cfg.in[i].addr) io_add(cfg.in[i].addr)->needAi = true;
   for (int i = 0; i < 6; i++) if (cfg.indIn[i].addr) { IoDev* d = io_add(cfg.indIn[i].addr); if (d) d->needDi = true; }
   if (cfg.cabAddr) { IoDev* d = io_add(cfg.cabAddr); if (d) d->needTh = true; }
+  if (cfg.ref5v.addr) { IoDev* d = io_add(cfg.ref5v.addr); if (d) d->needAi = true; }
   for (int i = 0; i < 8; i++) { io_swSent[i] = 255; io_swAt[i] = millis() - 60000UL; }   // "never tried": send right away
   memset(&io_live, 0, sizeof(io_live));
   for (int i = 0; i < IN_COUNT; i++) io_live.val[i] = io_live.mv[i] = io_live.ohm[i] = NAN;
-  io_live.cabF = io_live.cabRh = NAN;
+  io_live.cabF = io_live.cabRh = io_live.refMv = NAN;
   dash_simulation = cfg.demo;
   mb_open(cfg.busSwap ? 44 : 43, cfg.busSwap ? 43 : 44);
   Serial.printf("[IO] %s, %d board(s) to read\n", cfg.demo ? "demo data on dash" : "live sensors", io_devN);
@@ -84,14 +86,19 @@ void io_rebuild() {
 void io_setup() { io_rebuild(); }
 
 // ---------------------------------------------------------------- conversions
+// Pull-up supply for resistive senders: the measured 5V rail if it's monitored, else the set value.
+static float io_supplyMv(const InputCfg& x) {
+  return (cfg.ref5vFix && !isnan(io_live.refMv)) ? io_live.refMv : x.supplyMv;
+}
 static float io_convert(const InputCfg& x, float mv, float& ohmOut) {
   ohmOut = NAN;
   if (x.faultLowMv > 0 && mv < x.faultLowMv) return NAN;
   if (x.faultHighMv > 0 && mv > x.faultHighMv) return NAN;
   if (x.kind == SK_LINEAR) return x.val1 + (mv - x.mv1) * (x.val2 - x.val1) / (x.mv2 - x.mv1);
   // resistive: sender to ground, pull-up to the supply. V = S * R / (R + Rp)  ->  R = Rp * V / (S - V)
-  if (mv >= x.supplyMv - 1) return NAN;                     // open circuit
-  float r = x.pullup * mv / (x.supplyMv - mv);
+  float sup = io_supplyMv(x);
+  if (mv >= sup - 1) return NAN;                            // open circuit
+  float r = x.pullup * mv / (sup - mv);
   ohmOut = r;
   if (r <= x.ohm[0]) return x.val[0];
   for (int k = 1; k < x.points; k++)
@@ -109,6 +116,11 @@ static void io_compute() {
     if (d.needDi && (!d.diAt || now - d.diAt > IO_STALE_MS)) allOk = false;
   }
   io_live.allOk = allOk;
+  {                                                          // 5V supply monitor (only believed between 4 and 6 V)
+    IoDev* r = cfg.ref5v.addr ? io_find(cfg.ref5v.addr) : nullptr;
+    float mv = (r && r->aiAt && now - r->aiAt <= IO_STALE_MS) ? r->ai[cfg.ref5v.ch - 1] : NAN;
+    io_live.refMv = (!isnan(mv) && mv > 4000 && mv < 6000) ? mv : NAN;
+  }
   for (int i = 0; i < IN_COUNT; i++) {
     const InputCfg& x = cfg.in[i];
     IoDev* d = x.addr ? io_find(x.addr) : nullptr;

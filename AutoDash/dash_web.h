@@ -155,6 +155,7 @@ static void web_hStatus() {
   }
   JsonArray ind = io["ind"].to<JsonArray>();
   for (int i = 0; i < 6; i++) { if (io_live.indOk[i]) ind.add(io_live.ind[i]); else ind.add(nullptr); }
+  if (isnan(io_live.refMv)) io["refMv"] = nullptr; else io["refMv"] = roundf(io_live.refMv);
   JsonObject cab = io["cab"].to<JsonObject>();
   if (io_live.cabOk) { cab["f"] = roundf(io_live.cabF * 10) / 10; cab["rh"] = roundf(io_live.cabRh); }
   else { cab["f"] = nullptr; cab["rh"] = nullptr; }
