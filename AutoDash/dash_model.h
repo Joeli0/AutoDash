@@ -95,7 +95,6 @@ void dash_evaluate(const DashData& d, DashState& s) {
   for (int k = 0; k < 4; k++) { int i = faultOrder[k]; if (s.lvl[i] == L_FAULT) { s.bannerLvl = 1; s.banner = faultText[i]; return; } }
   for (int i = 0; i < ALERT_SENSORS; i++) if (s.alert[i] == 1) { s.bannerLvl = 1; s.banner = s.alertText[i]; return; }
 }
-}
 
 // ---------- climate logic: works out the blower % ----------
 void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
