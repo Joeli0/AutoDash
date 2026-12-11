@@ -182,6 +182,8 @@ const PRESETS = {
     ["VDO-style sender 10-184 ohm, 0-80 psi (100 ohm pull-up)", { kind: "resistive", pullup: 100, supply: 5000, table: [[10, 0], [184, 80]], faultLow: 0, faultHigh: 4900 }],
   ],
   coolant: [
+    ["GM 2-wire sensor 12146312 style (1k ohm pull-up)", { kind: "resistive", pullup: 1000, supply: 5000,
+      table: [[132, 230], [177, 212], [241, 194], [332, 176], [667, 140], [1459, 104], [3520, 68], [9420, 32]], faultLow: 100, faultHigh: 4900 }],
     ["VDO-style 120 °C sender (100 ohm pull-up)", { kind: "resistive", pullup: 100, supply: 5000,
       table: [[23, 248], [38, 212], [51, 194], [70, 176], [134, 140], [291, 104]], faultLow: 0, faultHigh: 4900 }],
   ],
