@@ -34,6 +34,7 @@ struct KnobView {
   uint8_t mode = 2;                 // 0 Off, 1 Manual, 2 Auto, 3 Defrost
   int     setF = 70, fanManual = 60, fanOut = 0;
   float   cabF = NAN;
+  uint8_t autoState = 0;            // 0 normal, 1 warming up, 2 cab warm (blower off)
   int     setMin = 50, setMax = 85, fanMin = 25;
   uint8_t bannerLvl = 0;
   char    banner[24] = "";
@@ -178,7 +179,11 @@ void kui_update(const KnobView& v) {
   if (isnan(v.cabF)) snprintf(t, sizeof(t), fan ? "Set %d°   %s" : "Blower %d%%   %s", fan ? v.setF : fanNow, KNOB_MODE_LONG[v.mode & 3]);
   else snprintf(t, sizeof(t), fan ? "Cab %.0f°   Set %d°" : "Cab %.0f°   Blower %d%%", v.cabF, fan ? v.setF : fanNow);
   kui_text(ku.sub, t);
-  kui_text(ku.hint, !v.linked ? "Use the dash screen until the link is back" : fan ? "Press knob for set temp" : "Press knob for blower");
+  bool autoNote = v.linked && v.mode == 2 && v.autoState;
+  kui_text(ku.hint, !v.linked ? "Use the dash screen until the link is back" :
+                    autoNote ? (v.autoState == 1 ? "Warming up: blower held low" : "Cab warm: blower off") :
+                    fan ? "Press knob for set temp" : "Press knob for blower");
+  lv_obj_set_style_text_color(ku.hint, KC(autoNote ? K_AMBER : K_MUTED), 0);
 
   for (int i = 0; i < 4; i++) {
     bool on = v.mode == i;

@@ -387,6 +387,8 @@ void dash_link_loop(DashControls& c, const DashData& d, const DashState& s) {
   LinkStatus st = {};
   link_hdr(st.h, LK_STATUS, link_seq++, 0);
   st.flags = (link_pairing() ? LK_F_PAIRING : 0) | (s.running ? LK_F_RUNNING : 0) |
+             (c.mode == MODE_AUTO && c.autoState == 1 ? LK_F_WARMUP : 0) |
+             (c.mode == MODE_AUTO && c.autoState == 2 ? LK_F_CAB_WARM : 0) |
              (!isnan(d.cabF) ? LK_F_CAB_OK : 0) | (!isnan(d.coolantF) ? LK_F_COOL_OK : 0);
   st.mode = c.mode;
   st.setF = c.setF;

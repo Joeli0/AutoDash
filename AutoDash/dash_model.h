@@ -28,6 +28,7 @@ struct DashControls {
   volatile int setF       = 70;
   volatile int fanManual  = 60;          // % in Manual
   int fanOut              = 0;           // % actually sent to the blower (computed)
+  uint8_t autoState       = 0;           // Auto only: 0 normal, 1 warming up (held low), 2 cab warm (blower off)
 };
 
 // ---------- evaluated state (what the GUI shows) ----------
@@ -85,6 +86,7 @@ void dash_evaluate(const DashData& d, DashState& s) {
 // ---------- climate logic: works out the blower % ----------
 void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
   int out = 0;
+  c.autoState = 0;
   switch (c.mode) {
     case MODE_OFF:     out = 0; break;
     case MODE_DEFROST: out = 100; break;
@@ -95,8 +97,8 @@ void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
       if (!cfg.autoOff) idle = false;
       else if (d.cabF >= c.setF + cfg.autoOffAbove) idle = true;   // warm enough: off
       else if (d.cabF <= c.setF) idle = false;                     // cooled to the set temp: back on
-      if (idle) { out = 0; break; }
-      if (ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; break; } // no cold blast
+      if (idle) { out = 0; c.autoState = 2; break; }
+      if (ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; c.autoState = 1; break; } // no cold blast
       {
         float deficit = c.setF - d.cabF;                           // how far below setpoint
         out = deficit <= 0 ? cfg.fanMinPct : (int)(cfg.fanMinPct + deficit * 8);

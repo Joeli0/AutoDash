@@ -946,7 +946,9 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   snprintf(buf, sizeof(buf), "%d%%", c.fanOut);
   setText(ui.fanBig, buf);
   const char* notes[4] = { "Off", "Manual", "Auto from cab temp", "Max for defrost" };
-  setText(ui.fanNote, notes[c.mode]);
+  bool autoNote = c.mode == MODE_AUTO && c.autoState;
+  setText(ui.fanNote, !autoNote ? notes[c.mode] : c.autoState == 1 ? "Warming up: held low" : "Cab warm: blower off");
+  lv_obj_set_style_text_color(ui.fanNote, C(autoNote ? C_AMBER : C_MUTED), 0);
   static int lastLit = -1, lastMode = -1;
   int lit = (c.fanOut + 5) / 10;
   if (lit != lastLit) {

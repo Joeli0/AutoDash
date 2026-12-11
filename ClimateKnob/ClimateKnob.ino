@@ -35,7 +35,7 @@
 #include "autodash_link.h"
 #include "knob_ui.h"
 
-#define KNOB_VERSION "0.2.2"
+#define KNOB_VERSION "0.2.3"
 
 // ---------------------------------------------------------------- board pins (from Makerfabs' examples)
 #define PIN_BL        38      // backlight
@@ -509,6 +509,7 @@ void loop() {
   if (view.linked) {
     view.fanOut = st.fanOut;
     view.cabF = (st.flags & LK_F_CAB_OK) ? st.cabF10 / 10.0f : NAN;
+    view.autoState = (st.flags & LK_F_WARMUP) ? 1 : (st.flags & LK_F_CAB_WARM) ? 2 : 0;
     view.setMin = st.setMin; view.setMax = st.setMax; view.fanMin = st.fanMin;
     view.bannerLvl = st.bannerLvl;
     memcpy(view.banner, st.banner, sizeof(view.banner));

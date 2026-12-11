@@ -33,6 +33,8 @@ enum LinkType : uint8_t { LK_STATUS = 1, LK_CMD = 2, LK_PAIR_REQ = 3, LK_PAIR_AC
 #define LK_F_RUNNING   0x02           // engine running
 #define LK_F_CAB_OK    0x04           // cabF10 is valid
 #define LK_F_COOL_OK   0x08           // coolF10 is valid
+#define LK_F_WARMUP    0x10           // Auto is holding the blower low until the engine warms up
+#define LK_F_CAB_WARM  0x20           // Auto has turned the blower off: cab is above the set temperature
 
 // CMD what
 enum LinkCmdWhat : uint8_t { LC_PING = 0, LC_SET_F = 1, LC_MODE = 2, LC_FAN = 3 };   // the knob pings every 2 s
