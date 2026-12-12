@@ -111,7 +111,7 @@ void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
       else if (d.cabF >= c.setF + cfg.autoOffAbove) idle = true;   // warm enough: off
       else if (d.cabF <= c.setF) idle = false;                     // cooled to the set temp: back on
       if (idle) { out = 0; c.autoState = 2; break; }
-      if (ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; c.autoState = 1; break; } // no cold blast
+      if (cfg.autoWarmupOn && ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; c.autoState = 1; break; } // no cold blast
       {
         float deficit = c.setF - d.cabF;                           // how far below setpoint
         out = deficit <= 0 ? cfg.fanMinPct : (int)(cfg.fanMinPct + deficit * 8);

@@ -52,6 +52,7 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   e["runningVolts"] = c.runningVolts; e["stoppedVolts"] = c.stoppedVolts; e["runningPsi"] = c.runningPsi;
   JsonObject cl = doc["climate"].to<JsonObject>();
   cl["setpoint"] = c.setpointDefault; cl["fanMin"] = c.fanMinPct; cl["warmup"] = c.autoWarmupF;
+  cl["useCoolant"] = c.autoWarmupOn;
   cl["autoOff"] = c.autoOff; cl["autoOffAbove"] = c.autoOffAbove;
   JsonObject s = doc["system"].to<JsonObject>();
   s["repo"] = c.repo; s["name"] = c.deviceName;
@@ -240,6 +241,7 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
     if (!cl["setpoint"].isNull()) n.setpointDefault = cl["setpoint"].as<int>();
     if (!cl["fanMin"].isNull())   n.fanMinPct = cl["fanMin"].as<int>();
     CFG_NUM(cl, "warmup", autoWarmupF);
+    n.autoWarmupOn = cl["useCoolant"] | n.autoWarmupOn;
     n.autoOff = cl["autoOff"] | n.autoOff;
     CFG_NUM(cl, "autoOffAbove", autoOffAbove);
   }
