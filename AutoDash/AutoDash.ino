@@ -23,6 +23,7 @@
 #define DASH_LOCK()   esp_lv_adapter_lock(-1)
 #define DASH_UNLOCK() esp_lv_adapter_unlock()
 
+#include <Preferences.h>
 #include "version.h"
 #include "dash_config.h"     // factory defaults
 #include "dash_model.h"
@@ -49,7 +50,9 @@ void displayResync() {
 }
 
 // Called before Wi-Fi / firmware flashing: put every output in a safe state.
+static bool climate_frozen = false;     // set while updating: the forced Off isn't a setting to remember
 void outputsOff() {
+  climate_frozen = true;
   for (int i = 0; i < 8; i++) ctl.sw[i] = false;
   ctl.mode = MODE_OFF;
   ctl.fanOut = 0;
@@ -108,12 +111,41 @@ static void startDisplay() {
 // Room for TLS downloads (updates, knob firmware) on the main task - the default 8 KB is tight.
 SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
+// ---- climate at power-on: Auto at the default set temp, Off, or the last settings (kept in NVS)
+static void climate_restore() {
+  if (cfg.climateStart == 1) { ctl.mode = MODE_OFF; return; }
+  if (cfg.climateStart != 2) return;
+  Preferences p;
+  if (!p.begin("climate", true)) return;
+  ctl.mode      = constrain(p.getUChar("mode", MODE_AUTO), MODE_OFF, MODE_DEFROST);
+  ctl.setF      = constrain(p.getInt("setF", cfg.setpointDefault), SETPOINT_MIN, SETPOINT_MAX);
+  ctl.fanManual = constrain(p.getInt("fan", 60), cfg.fanMinPct, 100);
+  p.end();
+  Serial.printf("[CLIMATE] restored mode %d, %dF, manual %d%%\n", ctl.mode, ctl.setF, ctl.fanManual);
+}
+// Save the climate settings 5 s after they stop changing (only when "last settings" is chosen).
+static void climate_saveService() {
+  static int lastMode = -1, lastSet = -1, lastFan = -1;
+  static unsigned long changedAt = 0;
+  if (cfg.climateStart != 2 || climate_frozen) { lastMode = -1; return; }
+  int m = ctl.mode, s = ctl.setF, f = ctl.fanManual;
+  if (lastMode < 0) { lastMode = m; lastSet = s; lastFan = f; return; }   // starting point: nothing to save
+  if (m != lastMode || s != lastSet || f != lastFan) { lastMode = m; lastSet = s; lastFan = f; changedAt = millis() | 1; return; }
+  if (changedAt && millis() - changedAt >= 5000) {
+    changedAt = 0;
+    Preferences p;
+    if (p.begin("climate", false)) { p.putUChar("mode", m); p.putInt("setF", s); p.putInt("fan", f); p.end(); }
+    if (dash_onDisplayResync) dash_onDisplayResync();
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("Auto Dash starting");
 
   cfg_load();                            // saved settings, or factory defaults
   ctl.setF = cfg.setpointDefault;
+  climate_restore();
 
   startDisplay();
 
@@ -169,6 +201,7 @@ void loop() {
     displayResync();
   }
   dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
+  climate_saveService();
   if (ui_strengthSaveAt && (long)(millis() - ui_strengthSaveAt) >= 0) {   // Auto strength changed on the dash
     ui_strengthSaveAt = 0;
     cfg_save(cfg);

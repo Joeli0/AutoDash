@@ -81,6 +81,7 @@ struct Config {
   int   setpointDefault, fanMinPct;
   float autoWarmupF;
   bool  autoWarmupOn;           // Auto: use the coolant warm-up hold (off = ignore engine temp)
+  uint8_t climateStart;         // at power-on: 0 Auto at the default set temp, 1 Off, 2 last settings
   uint8_t autoStrength;         // Auto: how hard it pushes the blower toward the set temp (1 gentle - 10 aggressive)
   bool  autoOff;                // Auto: blower fully off when the cab is warm enough
   float autoOffAbove;           //   ...this many F over the set temperature (back on at the set temperature)
@@ -133,7 +134,7 @@ void cfg_defaults(Config& c) {
   c.runningVolts = RUNNING_VOLTS; c.stoppedVolts = STOPPED_VOLTS; c.runningPsi = RUNNING_PSI;
   c.setpointDefault = 70;   c.fanMinPct = FAN_MIN_PCT; c.autoWarmupF = AUTO_WARMUP_F;
   c.autoWarmupOn = true;
-  c.autoStrength = 4;  c.autoOff = false;        c.autoOffAbove = 2;
+  c.climateStart = 0;  c.autoStrength = 4;  c.autoOff = false;        c.autoOffAbove = 2;
   // I/O: nothing wired yet; sensible starting calibrations for common parts
   c.demo = true;
   c.cabAddr = 3;

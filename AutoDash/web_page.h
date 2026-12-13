@@ -445,6 +445,10 @@ function render() {
       el("label", { class: "check sub" }, el("input", { type: "checkbox", checked: cfg.climate.useCoolant !== false,
         onchange: e => { cfg.climate.useCoolant = e.target.checked; markDirty(); } }),
         "Auto: use engine coolant temperature for the warm-up hold (untick if no coolant sensor)"),
+      el("div", { class: "grid sub" }, el("label", {}, "Climate at power-on",
+        el("select", { onchange: e => { cfg.climate.start = +e.target.value; markDirty(); } },
+          ...[[0, "Auto at the default set temperature"], [1, "Off"], [2, "Same as when switched off"]].map(([v, t]) =>
+            el("option", { value: v, selected: v === (cfg.climate.start || 0), text: t }))))),
       el("div", { class: "sub" }, el("h3", { text: "Auto strength" }),
         el("div", { class: "colsel" },
           el("span", { class: "hint", text: "Gentle" }),
