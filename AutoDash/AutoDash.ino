@@ -124,19 +124,26 @@ static void climate_restore() {
   Serial.printf("[CLIMATE] restored mode %d, %dF, manual %d%%\n", ctl.mode, ctl.setF, ctl.fanManual);
 }
 // Save the climate settings 5 s after they stop changing (only when "last settings" is chosen).
+static void climate_save(int m, int s, int f) {
+  Preferences p;
+  if (p.begin("climate", false)) { p.putUChar("mode", m); p.putInt("setF", s); p.putInt("fan", f); p.end(); }
+  Serial.printf("[CLIMATE] saved mode %d, %dF, manual %d%%\n", m, s, f);
+  if (dash_onDisplayResync) dash_onDisplayResync();
+}
 static void climate_saveService() {
   static int lastMode = -1, lastSet = -1, lastFan = -1;
   static unsigned long changedAt = 0;
-  if (cfg.climateStart != 2 || climate_frozen) { lastMode = -1; return; }
+  if (cfg.climateStart != 2) { lastMode = -1; changedAt = 0; climate_frozen = false; return; }
   int m = ctl.mode, s = ctl.setF, f = ctl.fanManual;
+  if (climate_frozen) {                  // outputs were just forced off (web setup / update): don't remember that,
+    climate_frozen = false;              // but keep any change still waiting to be saved, then carry on as normal
+    if (changedAt && lastMode >= 0) climate_save(lastMode, lastSet, lastFan);
+    changedAt = 0; lastMode = m; lastSet = s; lastFan = f;
+    return;
+  }
   if (lastMode < 0) { lastMode = m; lastSet = s; lastFan = f; return; }   // starting point: nothing to save
   if (m != lastMode || s != lastSet || f != lastFan) { lastMode = m; lastSet = s; lastFan = f; changedAt = millis() | 1; return; }
-  if (changedAt && millis() - changedAt >= 5000) {
-    changedAt = 0;
-    Preferences p;
-    if (p.begin("climate", false)) { p.putUChar("mode", m); p.putInt("setF", s); p.putInt("fan", f); p.end(); }
-    if (dash_onDisplayResync) dash_onDisplayResync();
-  }
+  if (changedAt && millis() - changedAt >= 5000) { changedAt = 0; climate_save(m, s, f); }
 }
 
 void setup() {
