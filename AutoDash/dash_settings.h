@@ -53,7 +53,7 @@ void cfg_toJson(const Config& c, JsonDocument& doc) {
   JsonObject cl = doc["climate"].to<JsonObject>();
   cl["setpoint"] = c.setpointDefault; cl["fanMin"] = c.fanMinPct; cl["warmup"] = c.autoWarmupF;
   cl["useCoolant"] = c.autoWarmupOn;
-  cl["autoOff"] = c.autoOff; cl["autoOffAbove"] = c.autoOffAbove;
+  cl["strength"] = c.autoStrength; cl["autoOff"] = c.autoOff; cl["autoOffAbove"] = c.autoOffAbove;
   JsonObject s = doc["system"].to<JsonObject>();
   s["repo"] = c.repo; s["name"] = c.deviceName;
 
@@ -243,6 +243,9 @@ bool cfg_fromJson(JsonVariantConst doc, const Config& cur, Config& out, String& 
     CFG_NUM(cl, "warmup", autoWarmupF);
     n.autoWarmupOn = cl["useCoolant"] | n.autoWarmupOn;
     n.autoOff = cl["autoOff"] | n.autoOff;
+    int st = cl["strength"] | (int)n.autoStrength;
+    if (st < 1 || st > 10) { err = "Auto strength must be 1-10"; return false; }
+    n.autoStrength = st;
     CFG_NUM(cl, "autoOffAbove", autoOffAbove);
   }
   JsonObjectConst s = doc["system"];

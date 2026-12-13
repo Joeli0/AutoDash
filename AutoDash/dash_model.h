@@ -106,15 +106,26 @@ void dash_climate(const DashData& d, const DashState& s, DashControls& c) {
     case MODE_MANUAL:  out = c.fanManual; break;
     case MODE_AUTO: {
       static bool idle = false;                                    // blower off because the cab is warm enough
-      if (!ok(d.cabF)) { idle = false; out = 60; break; }          // no cab sensor: fixed medium
+      static float trim = 0;                                       // slow extra push that builds while the cab stays short
+      static unsigned long lastMs = 0;
+      unsigned long now = millis();
+      float dtMin = lastMs ? min((now - lastMs) / 60000.0f, 0.1f) : 0;
+      lastMs = now;
+      if (!ok(d.cabF)) { idle = false; trim = 0; out = 60; break; }   // no cab sensor: fixed medium
       if (!cfg.autoOff) idle = false;
       else if (d.cabF >= c.setF + cfg.autoOffAbove) idle = true;   // warm enough: off
       else if (d.cabF <= c.setF) idle = false;                     // cooled to the set temp: back on
-      if (idle) { out = 0; c.autoState = 2; break; }
-      if (cfg.autoWarmupOn && ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; c.autoState = 1; break; } // no cold blast
+      if (idle) { out = 0; trim = 0; c.autoState = 2; break; }
+      if (cfg.autoWarmupOn && ok(d.coolantF) && d.coolantF < cfg.autoWarmupF) { out = cfg.fanMinPct; trim = 0; c.autoState = 1; break; } // no cold blast
       {
-        float deficit = c.setF - d.cabF;                           // how far below setpoint
-        out = deficit <= 0 ? cfg.fanMinPct : (int)(cfg.fanMinPct + deficit * 8);
+        // Strength 1-10: blower % per degree short (2x strength), plus a trim that keeps adding
+        // (strength/4 % per degree short per minute) so a drafty cab still climbs to the set temp.
+        float err = c.setF - d.cabF;                               // >0: cab is short of the set temp
+        float gain = 2.0f * cfg.autoStrength, ki = 0.25f * cfg.autoStrength;
+        float raw = cfg.fanMinPct + err * gain + trim;
+        bool pinnedHi = raw >= 100 && err > 0, pinnedLo = raw <= cfg.fanMinPct && err < 0;
+        if (!pinnedHi && !pinnedLo) trim = constrain(trim + err * ki * dtMin, -50.0f, 100.0f);
+        out = (int)constrain(cfg.fanMinPct + err * gain + trim, (float)cfg.fanMinPct, 100.0f);
       }
       break;
     }

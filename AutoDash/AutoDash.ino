@@ -169,6 +169,11 @@ void loop() {
     displayResync();
   }
   dash_ui_service(state);                 // Wi-Fi + updates (only when asked from Settings)
+  if (ui_strengthSaveAt && (long)(millis() - ui_strengthSaveAt) >= 0) {   // Auto strength changed on the dash
+    ui_strengthSaveAt = 0;
+    cfg_save(cfg);
+    if (dash_onDisplayResync) dash_onDisplayResync();
+  }
   dash_web_loop();                        // web setup page, when it's on
   dash_bus_loop();                        // RS485 bus test, when it's open
   io_service(ctl);                        // one Modbus exchange at a time, between screen updates

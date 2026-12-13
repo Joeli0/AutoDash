@@ -66,6 +66,7 @@ static struct {
   lv_obj_t* banner; lv_obj_t* bannerLbl;
   // climate
   lv_obj_t* cabBig; lv_obj_t* rhLbl; lv_obj_t* setLbl; lv_obj_t* fanBig; lv_obj_t* fanNote;
+  lv_obj_t* fanBtnLbl;
   lv_obj_t* seg[10]; lv_obj_t* modeBtn[4];
   // switches
   lv_obj_t* tile[8]; lv_obj_t* tileDot[8]; lv_obj_t* tileState[8]; int8_t tileLast[8];
@@ -325,8 +326,14 @@ static void onSet(lv_event_t* e) {
   int d = (int)(intptr_t)lv_event_get_user_data(e);
   ui.ctl->setF = constrain(ui.ctl->setF + d, SETPOINT_MIN, SETPOINT_MAX);
 }
+static unsigned long ui_strengthSaveAt = 0;          // save the Auto strength a few seconds after the last tap
 static void onFan(lv_event_t* e) {
   int d = (int)(intptr_t)lv_event_get_user_data(e);
+  if (ui.ctl->mode == MODE_AUTO) {                     // in Auto the buttons set how hard Auto pushes
+    cfg.autoStrength = constrain((int)cfg.autoStrength + (d > 0 ? 1 : -1), 1, 10);
+    ui_strengthSaveAt = millis() + 4000;
+    return;
+  }
   int base = ui.ctl->mode == MODE_MANUAL ? ui.ctl->fanManual : ui.ctl->fanOut;
   ui.ctl->fanManual = constrain(base + d, cfg.fanMinPct, 100);
   ui.ctl->mode = MODE_MANUAL;
@@ -521,7 +528,7 @@ static void buildClimate(lv_obj_t* p) {
   lv_obj_set_size(fr, lv_pct(100), S(64));
   lv_obj_set_flex_align(fr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
   button(fr, LV_SYMBOL_MINUS, F_L, S(72), S(64), onFan, (void*)(intptr_t)-10);
-  label(fr, "Speed", F_S, C_MUTED);
+  ui.fanBtnLbl = label(fr, "Speed", F_S, C_MUTED);
   button(fr, LV_SYMBOL_PLUS, F_L, S(72), S(64), onFan, (void*)(intptr_t)10);
 
   // --- modes
@@ -956,6 +963,11 @@ void dash_ui_update(const DashData& d, const DashState& s, const DashControls& c
   snprintf(buf, sizeof(buf), "%d%%", c.fanOut);
   setText(ui.fanBig, buf);
   const char* notes[4] = { "Off", "Manual", "Auto from cab temp", "Max for defrost" };
+  {
+    char sb[24];
+    if (c.mode == MODE_AUTO) snprintf(sb, sizeof(sb), "Auto strength %d", cfg.autoStrength); else strcpy(sb, "Speed");
+    setText(ui.fanBtnLbl, sb);
+  }
   bool autoNote = c.mode == MODE_AUTO && c.autoState;
   setText(ui.fanNote, !autoNote ? notes[c.mode] : c.autoState == 1 ? "Warming up: held low" : "Cab warm: blower off");
   lv_obj_set_style_text_color(ui.fanNote, C(autoNote ? C_AMBER : C_MUTED), 0);
